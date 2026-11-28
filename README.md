@@ -1,7 +1,7 @@
 # DSLGetRepos
 D.S. Leonard, 2026, MIT with attribution
 
-Drop-in  "one-liner" git-submodule replacement: An in-tree-wrapper to modern CPM package management for C++, providing fixed submodule-like linked source paths, with added uv-like locking functionality, multi-build file locking, and mixed 
+Drop-in  "one-liner" git-submodule replacement: An in-tree-wrapper to modern CPM package management for C++, providing fixed submodule-like linked source paths, with added uv-like branch-tracked locking and overrides functionality, multi-build file locking, and mixed 
  DOWNLOAD_ONLY calls.
 
 **This is ALPHA, anything may change, even the name and URL, and I may force push, but it works for me. Reports are appreciated***  
@@ -19,7 +19,7 @@ This is the project manager so you can't project manage it, maybe a cookie cutte
 
 From your projects root just do this to copy in the files:
 ```
-wget -qO- https://raw.githubusercontent.com/DSLeonard-coding/DSLGetRepos/master/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/DSLeonard-coding/DSLGetRepos/master/install.sh | sh && . "$HOME/.local/bin/env"
 ```
 
 ## Usage
@@ -40,7 +40,7 @@ if(TARGET "DSLeonard-cmake")
   add_subdirectory(${DSLeonard-cmake_SRC_SOURCE_DIR}) 
 endif
 ```
-That version wraps CPM's DOWNLOAD_ONLY option, and has some advantages because it works with non-project (no CMakeLists.txt) directories, and its easier to control variabes for the add_subdirectory call, but you can do the add_subdirectory
+That version wraps CPM's DOWNLOAD_ONLY option, and has some advantages because it works with non-project (no CMakeLists.txt) directories, and i'ts easier to control variables for the add_subdirectory call, but you can do the add_subdirectory
 in one step (and still set variables) with:
 
 ```
@@ -67,7 +67,7 @@ set(DSL_CMAKE_PATH "${DSLeonard-cmake_SOURCE_DIR}/cmake/DSL/")
 include("${DSL_CMAKE_PATH}/cern/Geant4_Target.cmake")
 ```
 
-- The branch can be a tag, sha, or any ref, but it's more flexible to set a branch and use [locking](#locking-and-lock-updating) to point to a commit.
+- The branch can be a tag, sha, or any ref, but it's more flexible to set a branch and use [locking](#branch-tracking-lock-updating-and-local-overrides) to point to a commit.
 - The first parameter is the name.  The important thing is that all projects that include the package agree on the name. They don't have to agree on the source or even reference, but the name associates them.  Convention is to use the cmake project name in CMakeLists.txt.
 
 - By default, the sources go in `dependencies/`.  For example:  `dependencies/DSleonard-cmake`
@@ -96,10 +96,12 @@ include("${DSL_CMAKE_PATH}/cern/Geant4_Target.cmake")
 * [Explicit path parameter and migrating from submodules.](#explicit-path-parameter-and-migrating-from-submodules)
 * [Explicit source directories](#explicit-source-directories)
 * [Optional Variables and passthrough arguments to CPM/FetchContent/ExternalProject_Add() and add_subdirectory()](#optional-variables-and-passthrough-arguments-to-cpmfetchcontentexternalproject_add-and-add_subdirectory)
-* [Developing overrides](#developing-overrides)
-* [locking and lock updating](#locking-and-lock-updating)
-  * [Tracking development branches.](#tracking-development-branches)
-  * [Installing uv](#installing-uv)
+* [In-tree Developing overrides](#in-tree-developing-overrides)
+* [Branch, tracking, lock-updating, and local overrides.](#branch-tracking-lock-updating-and-local-overrides)
+  * [Quick Use](#quick-use)
+  * [package-sources.cmake: Repos, branch-following, pinning and more.](#package-sourcescmake-repos-branch-following-pinning-and-more)
+  * [Overrides](#overrides-)
+  * [nolock and circular deps](#nolock-and-circular-deps)
 * [Different calls, same repo:](#different-calls-same-repo)
 
 <!---toc end-->
@@ -176,7 +178,7 @@ This can be one way to switch back and forth between external development source
 
 ## Optional Variables and passthrough arguments to CPM/FetchContent/ExternalProject_Add() and add_subdirectory()
 
-Because dsl_add_repo is a function, your variables are not in scope when add_subdirectory is called.  CPM has an option called OPTIONS that dsl_add_repo passes through, and it takes a list of pairs of NAME VALUE and sets VALUE to the variable NAME before calling add subdirectory.  Because DSLGetRepos now allows mixed calls for DOWNLOAD_ONLY, it can be easiyer just to use dsl_get_repo, and o the add_subdirectory call yourself.
+Because dsl_add_repo is a function, your variables are not in scope when add_subdirectory is called.  CPM has an option called OPTIONS that dsl_add_repo passes through, and it takes a list of pairs of NAME VALUE and sets VALUE to the variable NAME before calling add subdirectory.  Because DSLGetRepos now allows mixed calls for DOWNLOAD_ONLY, it can be easier just to use dsl_get_repo, and o the add_subdirectory call yourself.
 
 As discussed elsewhere the scripts accept `\$\{DGR\_\$\{PROJECT_NAME\}\_REPOS_DIR\}` (defined before calling dsl_get_repo, defines where all deps will be included or linked for this project).  
 Default is `dependencies/`,   Also    `\$\{DGR\_REPOS_DIR}` defines where the real sources will exist or download to when called as the top project.  They will still be linked to `\$\{DGR\_$\{PROJECT_NAME}\_REPOS_DIR}` or the explicit DIR option for all projects. 
@@ -184,47 +186,102 @@ Default is `dependencies/`,   Also    `\$\{DGR\_REPOS_DIR}` defines where the re
 Extra parameters to dsl_get_repo pass through to CPM, which passes through extra parameters to `FetchContent_populate()` which further passes to `ExternalProject_Add()`.  It's turtles all the way down.  
 
 
-## Developing overrides
+## In-tree Developing overrides
 
-You can add an empty .developing file to any source directory.  
+There are at least two ways to override a package source. To develop within the tree, you can add an empty .developing file to any source directory.  
 
-This will override updates to that source, allowing development in place.   In this workflow you will need to commit and backup untracked files before removing the .developing and allowing this means you have to be careful that you test the same versions that you lock in your commits.  But this provides a low-friction way to get all the dep repos and make quick commits/pushes if/when needed.  Also, so long as you auto-update your lock shas and pull the latest commit from the branch that your locks are tracking, you end up testing the same shas you're committing anyway. But for the long run it might be better to have external repos for development override by setting CPM_<PackageName>_SOURCE_DIR, because.
+This will override updates to that source, allowing development in place.   In this workflow you will need to commit and backup untracked files before removing the .developing, and  this means you have to be careful that you test the same versions that you lock in your commits.  But this provides a low-friction way to get all the dep repos and make quick commits/pushes if/when needed.  Also, so long as you auto-update your lock shas and pull the latest commit from the branch that your locks are tracking, you end up testing the same shas you're committing anyway. But for the long run it might be better to have external repos for development override. 
 
-## locking and lock updating
+That comes to the other ways to override.  You can directly set CPM_<PackageName>_SOURCE_DIR in your cmake, but it's not recommended because this bypasses the robust lock and override system that ships with DSLGetRepos. Instead, see the next section.
 
-This could be maybe a separate repo.  The project includes a wrapper script to control dependency locking for CPM, and introduces separate configuration files for tracking and locking.
 
-run the included lock-deps.py as
+## Branch, tracking, lock-updating, and local overrides.
+
+DSLGetRepos comes with a very flexible value-added lock file handling system for updating locks along branches and/or applying local overrides.  Most of this is provided by lock-deps.py although support for the overrides is needed in the wrapper, for two reasons: 1)  CPM can only read one lock file, and needs to be told which one when overrides are active. 2) Switching overrides on and off can switch repo sources, and FetchContent and CPM  don't modify the origin in the already cached repo, so the wrapper has to. The alternative for 1) is we'd have to temporarily modify the shared lock file with local overrides, which would result in unintentional lock commits.
+
+The system uses four primary files, but only two should be user edited.   These are:
+
+User edited:  
+- **package-sources.cmake** :  Shared (commited) urls, branches, and pins used for shared lock updates.
+- **source-overrides.cmake** : Local (add to .gitignore), unshared overrides for the same for development. Urls can include file:///path/to/repo  
+
+Auto Generated:  
+- **package-lock.cmake** :  The shared (on git) lock file. This is the law of what dependencies to use when someone checks out a commit. 
+- **package-lock.local.cmake** :  The lock file used when/if local overrides are active. Add it to .gitignore.
+
+You'll also want to .gitignore .dgr_build/ , the throw-away build directory.
+
+The shared lock file gets a checksum stamp and the DSLGetRepos wrapper validates it.  If the stamp changes, local locks are disabled until updated again.  This means if you check out a new branch, you always get its locks until you re-apply overrides. 
+
+### Quick Use
+
+Normal usage is, do this: 
 ```
-./lock-deps.py -h
+lock-deps.py sync 
 ```
-to see usage.
-It requires uv installed, see below.
-
-The sort of quick start is:
+to add any new packages to your package-sources.cmake, and make an initial pin in the lock.  
+For the first time run this is not different from:
 ```
-./lock-deps.py update --configure --build cmake-build-release --all
+lock-deps.py update --all
 ```
-where cmake-build-release should be replaced with your cmake build directory.
+The difference is that sync will not touch existing locks, and update always updates locks of branch-ref sources to the tip of the branch, with the exception that if the tip only differs (diffs) by lockfiles, it does not update.  Instead of `--all` you can specify a list of package names to update.
 
-This will create a `package-sources.cmake` and a `package-lock.cmake`
+After running either, you can edit your sources in package-sources.cmake to determine behavior of future lock updates.
 
-You can update source repos or branches in package-soruces.cmake.  Then you can run lock-deps again to update package-locks.cmake to the specific shas to use for the commit you're about to make. Then when anyone checks out this commit, they will get those shas.  If you use --all then all deps will be updated and locked to their latest versions.  If you only want to update some, specify package names instead.
+This uses a throw-away cmake build directory by default for convenience.  If you need your real cached build because options impact what dependencies get pulled in, then you can specify it with --build <build_dir>, and you can explicitly specify --configure to run a configure on it before resyncing.   The throw-away build does this by default the first time. 
+
+### package-sources.cmake: Repos, branch-following, pinning and more.
+
+In `package-sources.cmake`. you can edit what repo will be published in the public lock file to find each package.
+Presently it can be `https://server/Group/project` or git format: `git@server:Group/project`.  In the future hopefully the option will be auto determined.   
+
+You can edit the git reference used to find the source, the GIT_TAG field.
+
+For GIT_TAG you can write a branch, tag or sha.   When you lock (with update) [normally](#nolock-and-circular-deps) all three will be resolved to a specific sha, but a branch will be resolved to the last sha on the tip, allowing you to easily relock to the latest commit before committing your work.
+
+### Overrides 
+You can develop with local overrides by creating a source-overrides.cmake.  You can make one just by copying and editing the package-sources.cmake.  If there is a package you don't want to override, it's better to remove them from the source-overrides.cmake, and they will follow your shared locks.
 
 
-You should run `lock-deps.py` with `sync` or `update`  at least once before setting .developing in a new source directory.  If a source is overridden (by .developing file or otherwise), the lock file information provided by CPM will not include the source repo, so we can't update it automatically.  Once you have locked once though, we keep the source location in package-sources.cmake.  If you get a package-sources.cmake entry with no url or branch you can just edit it by hand once.  The entries are the same as for CPMAddPacakge.
-
-### Tracking development branches.
-
-If you need to track a development branch, just change the branch in package-sources.cmake and update the locks.  That's it.  You should of course probably be committing to a development branch too then. 
-
-
-### Installing uv
-to install uv:
+Then lock it with:
 ```
-curl -LsSf https://astral.sh/uv/install.sh | sh
-source $HOME/.local/bin/env
+lock-deps.py update --all --overrides 
 ```
+
+This will create the local lock file and DSLGetRepos will automatically detect and use it, unless the shared lock file gets changed by something else, like a checkout.  Then it reverts back to the shared locks until you `update --overrides` again.  If new packages are added to the project, you can copy in overrides by hand 
+
+Without --share, the two locks are independent. The shared lock is always updated from package-sources.cmake as if there were no overrides, so one run keeps it fully maintained. Each overridden package also gets its own lock, resolved from the override and written only to package-lock.local.cmake. Those local locks are kept between runs: sync --overrides leaves them alone, and only update NAME --overrides (or --all-overrides) re-resolves them. Editing source-overrides.cmake does not invalidate them. Run update NAME --overrides when you want the new target.
+
+There are flexible tools for using and syncing your overrides. 
+
+You can override any or all of the following:
+-branch or pinned reference
+-repo location including `file:///path/to/git/repo`
+-presently access method (https vs git although auto-fallback may appear in the future)
+-nolock, see [the section on this](#nolock-and-circular-deps) below.  This allows unlocked branches.
+-SOURCE_DIR:  This is where the source will go, not where it comes from.  It's not recommended to override this, and may not even be supported in the future by DSLGetRepo. Let the code determine where things go.
+
+
+Simply adding the --share option:
+```
+lock-deps.py update --all --share --overrides  
+```
+will write the override-driven locks to both the local and shared lock files.  The idea here is that you are planning to merge the dependency's branch back into master and push it anyway, so once you merge and push, the locks will already be reachable and valid locks from the shared target branch.  So this workflow allows you to preemptively lock before pushing the dependencies.  The normal update without --overrides, will only lock from shas that are presently available on the remote repo.  A run without --overrides deletes package-lock.local.cmake, so persisted local pins are lost.
+
+A related workflow would be to switch your source-overrides to master, but still pointed at a local git for the dep, so you can lock real master commits after merging but before pushing. 
+
+There is also a convenience flag to specify all overridden packages for update:
+```
+lock-deps.py update --all-overrides   
+```
+`--all-overrides` implies --overrides but says to update the overridden packages.  It works with or without `--share`.
+
+
+### #nolock and circular deps
+Adding #nolock  after a branch reference will prevent it from being locked in the lock file.   This means whoever checks out your commit will not get a deterministic commit for that dependency.  They will get the latest commit at the time they check it out.  This is not usually desirable for reproducibility. But it can have uses.  For example if you have a library that downloads a demo that uses it.  The library does not actually depend on the demo, and using an un-locked reference avoids the chicken-and-egg problem of which package locks first.  You can't commit until after you've locked, and you can't publish a lock without committing.  So publish a branch lock of the demo in the library, commit and push, and the demo locks your commit.  This has to be done carefully though, because subprojects don't use their own locks for their own deps.  in fact in DSLGetRepos, a subproject referencing the parent will get a direct link to the parent.  But if you run a fresh cmake inside the subproject, then it downloads with its own locks.
+
+With `#nolock` after a branch in source-overrides, you can keep a dep completely free to pull from the latest branch at configure time, and DSLGetRepos should (needs testing) force CPM's cache to update these.  This could be useful during development to reduce locking burden, but probably only if you are planning on squashing the branch later, because it will create non-reproducible commits generally.  Unless you're squash-merging, it's probably better not to do this.
+
 
 
 ## Different calls, same repo:
