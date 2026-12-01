@@ -85,19 +85,83 @@ function(is_git_repo dir result)
 endfunction()
 
 
-# Add `path` to the .gitignore next to it, if not already there.
+# Keep `path` out of git's view.
+#
+# If the path lies inside the top project's own repo, add it to the .gitignore next to it,
+#
+# If it lies inside ANY OTHER repo's working tree (a fetched dependency, whose files we must
+# never dirty or race with its checkout), append to that repo's .git/info/exclude instead.
+# That file is local, untracked and invisible to `git status`, so it can't make the clone
+# "dirty" for _dgr_follow_branch, can't collide with a tracked .gitignore at checkout, and
+# can't be created inside a half-cloned tree.
+#
 # A trailing slash only matches directories, so a symlink gets an entry without one.
 function(git_ignore_entry path)
     get_filename_component(parent "${path}" DIRECTORY)
     get_filename_component(name "${path}" NAME)
-    set(gitignore "${parent}/.gitignore")
 
     if(IS_SYMLINK "${path}")
-        set(entry "/${name}")
+        set(entry_name "${name}")
     else()
-        set(entry "/${name}/")
+        set(entry_name "${name}/")
     endif()
 
+    # which repo owns the directory the path sits in?
+    set(owner_top "")
+    if(IS_DIRECTORY "${parent}")
+        execute_process(COMMAND git rev-parse --show-toplevel
+                WORKING_DIRECTORY "${parent}"
+                OUTPUT_VARIABLE owner_top OUTPUT_STRIP_TRAILING_WHITESPACE
+                RESULT_VARIABLE owner_rc ERROR_QUIET)
+        if(NOT owner_rc EQUAL 0)
+            set(owner_top "")
+        endif()
+    endif()
+
+    get_filename_component(real_top_project "${CMAKE_SOURCE_DIR}" REALPATH)
+    set(use_exclude FALSE)
+    if(NOT "${owner_top}" STREQUAL "")
+        get_filename_component(owner_top "${owner_top}" REALPATH)
+        if(NOT owner_top STREQUAL real_top_project)
+            set(use_exclude TRUE)
+        endif()
+    endif()
+
+    if(use_exclude)
+        # another repo's tree: its local exclude file, with the path relative to that repo
+        execute_process(COMMAND git rev-parse --git-path info/exclude
+                WORKING_DIRECTORY "${parent}"
+                OUTPUT_VARIABLE exclude_file OUTPUT_STRIP_TRAILING_WHITESPACE
+                RESULT_VARIABLE exclude_rc ERROR_QUIET)
+        if(NOT exclude_rc EQUAL 0 OR "${exclude_file}" STREQUAL "")
+            return()    # can't find it: touching nothing is better than dirtying the tree
+        endif()
+        # git prints this relative to the directory it ran in
+        get_filename_component(exclude_file "${exclude_file}" ABSOLUTE BASE_DIR "${parent}")
+
+        get_filename_component(real_parent "${parent}" REALPATH)
+        file(RELATIVE_PATH rel_parent "${owner_top}" "${real_parent}")
+        if("${rel_parent}" STREQUAL "")
+            set(entry "/${entry_name}")
+        else()
+            set(entry "/${rel_parent}/${entry_name}")
+        endif()
+
+        get_filename_component(exclude_dir "${exclude_file}" DIRECTORY)
+        file(MAKE_DIRECTORY "${exclude_dir}")
+        set(lines "")
+        if(EXISTS "${exclude_file}")
+            file(STRINGS "${exclude_file}" lines)
+        endif()
+        if(NOT "${entry}" IN_LIST lines)
+            file(APPEND "${exclude_file}" "${entry}\n")
+        endif()
+        return()
+    endif()
+
+    # the top project's own tree (or no repo at all): the .gitignore next to it
+    set(gitignore "${parent}/.gitignore")
+    set(entry "/${entry_name}")
     set(lines "")
     if(EXISTS "${gitignore}")
         file(STRINGS "${gitignore}" lines)
