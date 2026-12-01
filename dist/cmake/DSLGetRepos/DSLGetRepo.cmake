@@ -14,6 +14,20 @@ set_property(GLOBAL PROPERTY DSL_GET_REPO_LOADED TRUE)
 include("${CMAKE_CURRENT_LIST_DIR}/CPM.cmake")
 set(CPM_INCLUDE_ALL_IN_PACKAGE_LOCK ON)
 
+# Filter CPM's lock recorder instead of switching recording off while we work.
+# The flag CPM_PACKAGE_LOCK_ENABLED stays as CPM set it, so every nested CPMAddPackage and
+# dsl_* call, at any depth, records normally.  Only our internal names are dropped here:
+# ${NAME}_FETCH and ${NAME}_BUILD.  The real ${NAME} entry is written by _dsl_repo_impl.
+#
+# CMake keeps the previous definition callable as _cpm_add_to_package_lock.  This must be
+# defined exactly once (the load guard above ensures it), or it would call itself forever.
+# It must also come before the first CPMAddPackage call.
+function(cpm_add_to_package_lock name)
+    if(name MATCHES "_(FETCH|BUILD)$")
+        return()
+    endif()
+    _cpm_add_to_package_lock(${name} ${ARGN})
+endfunction()
 
 set(CPM_LOCK_FILE "${CMAKE_SOURCE_DIR}/package-lock.cmake" CACHE FILEPATH "CPM lock file")
 
@@ -201,10 +215,11 @@ endfunction()
 #   ${NAME}        a facade.  Registered with CPM after the fetch, with the fetched
 #                  directories stored, so a plain CPMAddPackage(NAME ${NAME}) elsewhere
 #                  returns early with the right ${NAME}_SOURCE_DIR.  CPM never fetches it.
+#                  This is the only one of the three recorded in the build's lock.
 #   ${NAME}_FETCH  the DOWNLOAD_ONLY clone/update of ${home}.  Always DOWNLOAD_ONLY, always
 #                  FORCE (CPM's override, declaration and find_package handling are bypassed;
-#                  this file does them).  Lock recording is off for it.
-#   ${NAME}_BUILD  the add_subdirectory (dsl_add_repo only).
+#                  this file does them).  Never recorded: cpm_add_to_package_lock drops it.
+#   ${NAME}_BUILD  the add_subdirectory (dsl_add_repo only).  Never recorded, same filter.
 #
 # Package identity is ${NAME}. A package-lock entry for ${NAME} overrides the
 # call site's REPO and TAG (canonical_url / effective_tag) and is written to
@@ -222,7 +237,8 @@ endfunction()
 #     at the directory CPM actually fetched.  add_subdirectory recurses into the
 #     dependency's own dsl_* calls here, with no lock held, so circular dependencies
 #     work: CPM registers the name before add_subdirectory, so the cycle stops at its
-#     "already added" return.
+#     "already added" return.  Lock recording is on throughout, so the dependency's
+#     own packages, plain or dsl_*, reach the build's lock.
 #
 # OPTIONS: only dsl_add_repo applies them, and the first add wins.
 function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
@@ -335,10 +351,9 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
         message(FATAL_ERROR "dsl_get_repo: timed out waiting for ${_lockfile}")
     endif()
 
-    # CPM must not record the _FETCH and _BUILD names.  Remember whether recording is on,
-    # and write the entry for NAME ourselves.  (Function scope: callers are unaffected.)
-    set(_record_in_lock "${CPM_PACKAGE_LOCK_ENABLED}")
-    set(CPM_PACKAGE_LOCK_ENABLED FALSE)
+    # Lock recording is left on.  The _FETCH and _BUILD names are dropped by the
+    # cpm_add_to_package_lock filter at the top of this file, and the entry for NAME is
+    # written explicitly below.
 
     set(first_registration FALSE)
     if(NOT "${NAME}" IN_LIST CPM_PACKAGES)
@@ -404,7 +419,7 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
         set(${NAME}_ADDED YES)
 
         # what CPM would have recorded for NAME: the identity, not the access URL
-        if(_record_in_lock)
+        if(CPM_PACKAGE_LOCK_ENABLED)
             cpm_add_to_package_lock(${NAME}
                     NAME ${NAME}
                     GIT_REPOSITORY ${canonical_url}
@@ -436,7 +451,7 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
     file(LOCK "${_lockfile}" RELEASE)
 
     # ------------------------------------------------------------------
-    # Phase 2: ADD, no lock held  (CPM_PACKAGE_LOCK_ENABLED is still off in this scope)
+    # Phase 2: ADD, no lock held  (lock recording is on, as everywhere)
     # ------------------------------------------------------------------
     set(pkg "${NAME}")
     get_property(fetched GLOBAL PROPERTY DGR_FETCHED_${NAME})
