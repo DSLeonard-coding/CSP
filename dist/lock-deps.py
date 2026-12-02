@@ -243,6 +243,52 @@ def resolve_ref(repo_url, git_ref):
     sys.exit(f"cannot resolve '{git_ref}' in {repo_url}")
 
 
+def pin_is_reachable(package_name, repo_url, sha):
+    """True if some branch or tag of the remote contains sha (what a CPM fetch needs),
+    False if not, None if that can't be determined (e.g. clone failed: offline)."""
+    with tempfile.TemporaryDirectory() as temp_dir:
+        clone_result = subprocess.run(
+            ["git", "clone", "--bare", "--quiet", "--filter=blob:none", repo_url, temp_dir],
+            capture_output=True, text=True, env=git_env(),
+        )
+        if clone_result.returncode != 0:
+            print(f"  {package_name}: clone failed, can't check pin: {clone_result.stderr.strip()}")
+            return None
+        exists = subprocess.run(
+            ["git", "-C", temp_dir, "cat-file", "-e", f"{sha}^{{commit}}"],
+            env=git_env(), stderr=subprocess.DEVNULL,
+        ).returncode == 0
+        if not exists:
+            return False
+        containing = subprocess.run(
+            ["git", "-C", temp_dir, "for-each-ref", "--contains", sha,
+             "--format=%(refname:short)", "refs/heads", "refs/tags"],
+            capture_output=True, text=True, env=git_env(),
+        ).stdout.split()
+        return bool(containing)
+
+
+def clear_unreachable_pins(lock_path):
+    """Remove SHA-pinned lock entries that the remote can no longer serve, so a configure
+    doesn't fail on them and the following sync re-pins them from package-sources.cmake.
+    Entries that can't be checked (clone failed) and nolock entries are left alone."""
+    lock_text = read_text(lock_path)
+    unreachable = []
+    for package_name, block in parse_declarations(lock_text).items():
+        repo_url = extract_field(block, "GIT_REPOSITORY")
+        pinned_sha = extract_field(block, "GIT_TAG")
+        if not repo_url or not pinned_sha or is_nolock(block) or not COMMIT_SHA_RE.match(pinned_sha):
+            continue
+        if pin_is_reachable(package_name, repo_url, pinned_sha) is False:
+            print(f"  {package_name}: pin {pinned_sha[:12]} is not reachable from any branch or tag "
+                  f"of {repo_url}; clearing it so it gets re-pinned")
+            unreachable.append(package_name)
+    if unreachable:
+        lock_text = STRIP_BLOCK_RE.sub(
+            lambda match: "" if match.group(1) in unreachable else match.group(0), lock_text)
+        write_if_changed(lock_path, re.sub(r"\n{3,}", "\n\n", lock_text))
+    return unreachable
+
 def is_ignored_path(path, ignore_patterns):
     return any(path == pattern or fnmatch.fnmatch(path, pattern) for pattern in ignore_patterns)
 
@@ -622,6 +668,7 @@ def main():
             using_default_build and (not os.path.isdir(build_dir) or not os.path.exists(build_lock_path))
     )
     if should_configure:
+        clear_unreachable_pins(lock_path)
         if os.path.exists(os.path.join(build_dir, "CMakeCache.txt")):
             cmake_cmd = ["cmake", "-DCPM_INCLUDE_ALL_IN_PACKAGE_LOCK=ON", build_dir]
         else:

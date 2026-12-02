@@ -87,23 +87,29 @@ endfunction()
 
 # Keep `path` out of git's view.
 #
-# If the path lies inside the top project's own repo, add it to the .gitignore next to it,
+# Top project's own tree (or no repo at all): add an entry to the .gitignore next to the
+# path.  Nothing is fetched or checked out beneath the top project, so no pinned commit can
+# collide with that file, and it travels with a clone so the ignores are visible.
 #
-# If it lies inside ANY OTHER repo's working tree (a fetched dependency, whose files we must
-# never dirty or race with its checkout), append to that repo's .git/info/exclude instead.
-# That file is local, untracked and invisible to `git status`, so it can't make the clone
-# "dirty" for _dgr_follow_branch, can't collide with a tracked .gitignore at checkout, and
-# can't be created inside a half-cloned tree.
+# Inside ANY OTHER repo's working tree (a fetched dependency): append to that clone's
+# .git/info/exclude instead, and never write a working-tree file there.  A .gitignore in a
+# dependency may be tracked by the pinned commit, so writing it dirties the clone (which
+# stops _dgr_follow_branch) and can abort a checkout.
 #
-# A trailing slash only matches directories, so a symlink gets an entry without one.
+# Caveat: an ignore entry prevents the clutter, not a collision.  If a pinned commit tracks
+# a file at an ignored path, git overwrites our ignored file silently (our link or lock file
+# vanishes), and the next configure recreates it.
+#
+# A trailing slash matches only directories, so links and plain files (the .lock files) get
+# an entry without one.
 function(git_ignore_entry path)
     get_filename_component(parent "${path}" DIRECTORY)
     get_filename_component(name "${path}" NAME)
 
-    if(IS_SYMLINK "${path}")
-        set(entry_name "${name}")
-    else()
+    if(NOT IS_SYMLINK "${path}" AND IS_DIRECTORY "${path}")
         set(entry_name "${name}/")
+    else()
+        set(entry_name "${name}")
     endif()
 
     # which repo owns the directory the path sits in?
@@ -295,7 +301,7 @@ endfunction()
 
 # Two phases:
 #  1. FETCH (locked): the ${NAME}_FETCH clone/update of ${home}, plus symlink and
-#     .gitignore upkeep.  Nothing here recurses into other dsl_* calls, so the lock
+#     .gitignore / info/exclude upkeep.  Nothing here recurses into other dsl_* calls, so the lock
 #     can never be re-entered.
 #  2. ADD (unlocked, dsl_add_repo only): registered with CPM as ${NAME}_BUILD pointing
 #     at the directory CPM actually fetched.  add_subdirectory recurses into the
@@ -413,6 +419,9 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
     file(LOCK "${_lockfile}" GUARD FUNCTION TIMEOUT 300 RESULT_VARIABLE locked)
     if(NOT locked EQUAL 0)
         message(FATAL_ERROR "dsl_get_repo: timed out waiting for ${_lockfile}")
+    endif()
+    if(NOT overridden)
+        git_ignore_entry("${_lockfile}")
     endif()
 
     # Lock recording is left on.  The _FETCH and _BUILD names are dropped by the
