@@ -37,3 +37,31 @@ mkdir -p "$TMP_DIR/src" "$DEST"
 tar -xz --strip-components=1 -f "$TMP_DIR/repo.tar.gz" -C "$TMP_DIR/src"
 
 cp -r "$TMP_DIR/src/dist/." "$DEST/"
+
+#Inject .gitignores:
+IGNORE_DST="$DEST/.gitignore"
+touch "$IGNORE_DST"
+if [ -s "$IGNORE_DST" ] && [ -n "$(tail -c1 "$IGNORE_DST")" ]; then
+    echo >> "$IGNORE_DST"
+fi
+
+added=0
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if ! grep -qxF -- "$line" "$IGNORE_DST"; then
+        if [ "$added" -eq 0 ]; then
+            echo "# added by DSLGetRepos" >> "$IGNORE_DST"
+        fi
+        printf '%s\n' "$line" >> "$IGNORE_DST"
+        added=$((added + 1))
+    fi
+done <<'EOF'
+.dgr_build/
+source-overrides.cmake
+package-lock.local.cmake
+.developing
+EOF
+
+if [ "$added" -gt 0 ]; then
+    echo "added $added entries to $IGNORE_DST" >&2
+fi
