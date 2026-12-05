@@ -5,6 +5,7 @@ REPO_URL="https://github.com/DSLeonard-coding/DSLGetRepos"
 REF="${DSL_GET_REPO_REF:-master}"
 DEST="${1:-.}"
 
+
 ensure_uv() {
     if command -v uv >/dev/null 2>&1; then
         return 0
@@ -27,7 +28,24 @@ ensure_uv() {
     export PATH
 }
 
+ensure_env_file() {
+    mkdir -p "$HOME/.local/bin"
+    if [ ! -f "$HOME/.local/bin/env" ]; then
+        cat > "$HOME/.local/bin/env" <<'ENVEOF'
+#!/bin/sh
+case ":${PATH}:" in
+    *:"$HOME/.local/bin":*)
+        ;;
+    *)
+        export PATH="$HOME/.local/bin:$PATH"
+        ;;
+esac
+ENVEOF
+    fi
+}
+
 ensure_uv
+ensure_env_file
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
