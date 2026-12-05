@@ -1,4 +1,5 @@
-# DSLGetRepos
+# CSP
+Cmake Sub-Projects.  Powered by [CPM](https://github.com/cpm-cmake/cpm.cmake)
 D.S. Leonard, 2026, MIT with attribution
 
 Drop-in  "one-liner" git-submodule replacement: An in-tree-wrapper to modern CPM package management for C++, providing fixed submodule-like linked source paths, with added uv-like branch-tracked locking and overrides functionality, multi-build file locking, and mixed 
@@ -19,7 +20,7 @@ This is the project manager so you can't project manage it, maybe a cookie cutte
 
 From your projects root just do this to copy in the files:
 ```
-wget -qO- https://raw.githubusercontent.com/DSLeonard-coding/DSLGetRepos/master/install.sh | sh && . "$HOME/.local/bin/env"
+wget -qO- https://raw.githubusercontent.com/DSLeonard-coding/CSP/master/install.sh | sh && . "$HOME/.local/bin/env"
 ```
 
 ## Usage
