@@ -264,6 +264,7 @@ You can override any or all of the following:
 -SOURCE_DIR:  This is where the source will go, not where it comes from.  It's not recommended to override this, and may not even be supported in the future by CSP. Let the code determine where things go.
 
 
+
 Simply adding the --share option:
 ```
 lock-deps.py update --all --share --overrides  
@@ -284,6 +285,7 @@ Adding #nolock  after a branch reference will prevent it from being locked in th
 
 With `#nolock` after a branch in source-overrides, you can keep a dep completely free to pull from the latest branch at configure time, and CSP should (needs testing) force CPM's cache to update these.  This could be useful during development to reduce locking burden, but probably only if you are planning on squashing the branch later, because it will create non-reproducible commits generally.  Unless you're squash-merging, it's probably better not to do this.
 
+An example of a creative use is to simply add #nolock in your overrides while still pointing to the remote repos.  This will checkout all your sub-projects on the tip of their branch.  Then you can develop all your sub-repos inside the tree of your top repo while advancing commits manually. You can manually checkout a branch inside any of them anyway, but this could maybe save a step.  Adding the .developing tag file can help avoid errors but CPM usually won't overwrite changes. 
 
 
 ## Different calls, same repo:
