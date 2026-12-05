@@ -2,7 +2,7 @@
 set -eu
 
 REPO_URL="https://github.com/DSLeonard-coding/CSP"
-REF="${DSL_GET_REPO_REF:-master}"
+REF="${CSP_REF:-master}"
 DEST="${1:-.}"
 
 
