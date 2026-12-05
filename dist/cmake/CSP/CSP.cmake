@@ -1,10 +1,11 @@
 include_guard(GLOBAL)
-#DSLGetRepo.cmake  D.S. Leonard, 2026
+#CSP.cmake  Douglas S. Leonard, 2026, MIT license with attribution.
 #
 #Provides one-liner in-tree wrapper to CPM project management, ie dependency repo fetching.
 # See github.com/DSLeonard-coding/DSLGetRepos   for documentation.
 
 #a better guard that prevents other versions from loading in subprojects:
+# uses historical name, doesn't matter.
 get_property(_dgr_already_loaded GLOBAL PROPERTY DSL_GET_REPO_LOADED)
 if(_dgr_already_loaded)
     return()
@@ -40,15 +41,15 @@ if(EXISTS "${_dgr_local_lock}" AND EXISTS "${CPM_LOCK_FILE}")
     file(STRINGS "${_dgr_local_lock}" _dgr_stamp REGEX "^# lock-sha256: " LIMIT_COUNT 1)
     if("${_dgr_stamp}" STREQUAL "# lock-sha256: ${_dgr_lock_hash}")
         set(_dgr_lock "${_dgr_local_lock}")
-        message(STATUS "dsl_get_repo: using ${_dgr_local_lock} (local overrides)")
+        message(STATUS "csp_get_project: using ${_dgr_local_lock} (local overrides)")
     else()
-        message(WARNING "dsl_get_repo: ${_dgr_local_lock} is stale (the lock changed); "
+        message(WARNING "csp_get_project: ${_dgr_local_lock} is stale (the lock changed); "
                 "using the committed lock.  Run lock-deps.py sync --overrides to refresh it.")
     endif()
 endif()
 CPMUsePackageLock("${_dgr_lock}")
 
-option(DGR_LINK_RELATIVE "Create relative symlinks (survive moving the tree)" ON)
+option(CSP_LINK_RELATIVE "Create relative symlinks (survive moving the tree)" ON)
 
 # Legacy: lock files written by older versions recorded DOWNLOAD_ONLY inside the entries.
 # This version only reads GIT_REPOSITORY and GIT_TAG from an entry, so this only protects
@@ -197,7 +198,7 @@ function(make_symlink link target)
             file(REMOVE_RECURSE "${link}")       # empty dir, e.g. uninitialised submodule
         else()
             message(FATAL_ERROR
-                    "dsl_get_repo: cannot symlink ${link} -> ${target}: "
+                    "csp_get_project: cannot symlink ${link} -> ${target}: "
                     "path exists and is not an empty directory or symlink. "
                     "Remove it (or deinit the old submodule) and reconfigure.")
         endif()
@@ -210,7 +211,7 @@ function(make_symlink link target)
     get_filename_component(real_parent "${link_parent}" REALPATH)
     get_filename_component(real_dest   "${target}"      REALPATH)
 
-    if(DGR_LINK_RELATIVE)
+    if(CSP_LINK_RELATIVE)
         file(RELATIVE_PATH link_target "${real_parent}" "${real_dest}")
     else()
         set(link_target "${real_dest}")
@@ -219,7 +220,7 @@ function(make_symlink link target)
     file(CREATE_LINK "${link_target}" "${link}" SYMBOLIC RESULT rc)
     if(NOT "${rc}" STREQUAL "0")
         message(FATAL_ERROR
-                "dsl_get_repo: failed to create symlink ${link} -> ${link_target}: ${rc}\n"
+                "csp_get_project: failed to create symlink ${link} -> ${link_target}: ${rc}\n"
                 "(On Windows this needs Developer Mode or elevated privileges.)")
     endif()
 endfunction()
@@ -254,11 +255,11 @@ function(_dgr_follow_branch dir url tag)
     execute_process(COMMAND git status --porcelain --untracked-files=no
             WORKING_DIRECTORY "${dir}" OUTPUT_VARIABLE dirty OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(dirty)
-        message(WARNING "dsl_get_repo: ${dir} has local changes, not updating to ${tag}")
+        message(WARNING "csp_get_project: ${dir} has local changes, not updating to ${tag}")
         return()
     endif()
 
-    message(STATUS "dsl_get_repo: ${dir}: ${tag} moved ${head} -> ${remote_sha}")
+    message(STATUS "csp_get_project: ${dir}: ${tag} moved ${head} -> ${remote_sha}")
     execute_process(COMMAND git fetch --quiet origin "refs/heads/${tag}"
             WORKING_DIRECTORY "${dir}" RESULT_VARIABLE rc)
     if(rc EQUAL 0)
@@ -266,17 +267,18 @@ function(_dgr_follow_branch dir url tag)
                 WORKING_DIRECTORY "${dir}" RESULT_VARIABLE rc)
     endif()
     if(NOT rc EQUAL 0)
-        message(WARNING "dsl_get_repo: could not update ${dir} to ${tag}, leaving it as is")
+        message(WARNING "csp_get_project: could not update ${dir} to ${tag}, leaving it as is")
     endif()
 endfunction()
 
+
 # _dsl_repo_impl(NAME REPO TAG DOWNLOAD_ONLY_MODE [DIR] CPM_ARGS)
 #
-# The real source (the "home") is always ${DGR_REPOS_DIR}/${NAME}, or the user's
+# The real source (the "home") is always ${CSP_REPOS_DIR}/${NAME}, or the user's
 # CPM_<NAME>_SOURCE (CMake variable or environment) if set.  It is returned in
 # ${NAME}_SOURCE_DIR.
 #
-# DIR (or, if not given, DGR_<PROJECT_NAME>_REPOS_DIR}/${NAME} when that variable is set)
+# DIR (or, if not given, CSP_<PROJECT_NAME>_REPOS_DIR}/${NAME} when that variable is set)
 # is where the calling project wants the repo to appear.  If that is not the home,
 # it becomes a symlink to the home.  Relative paths are relative to the calling
 # CMakeLists.txt (CMAKE_CURRENT_SOURCE_DIR).
@@ -289,7 +291,7 @@ endfunction()
 #   ${NAME}_FETCH  the DOWNLOAD_ONLY clone/update of ${home}.  Always DOWNLOAD_ONLY, always
 #                  FORCE (CPM's override, declaration and find_package handling are bypassed;
 #                  this file does them).  Never recorded: cpm_add_to_package_lock drops it.
-#   ${NAME}_BUILD  the add_subdirectory (dsl_add_repo only).  Never recorded, same filter.
+#   ${NAME}_BUILD  the add_subdirectory (csp_add_project only).  Never recorded, same filter.
 #
 # Package identity is ${NAME}. A package-lock entry for ${NAME} overrides the
 # call site's REPO and TAG (canonical_url / effective_tag) and is written to
@@ -303,18 +305,18 @@ endfunction()
 #  1. FETCH (locked): the ${NAME}_FETCH clone/update of ${home}, plus symlink and
 #     .gitignore / info/exclude upkeep.  Nothing here recurses into other dsl_* calls, so the lock
 #     can never be re-entered.
-#  2. ADD (unlocked, dsl_add_repo only): registered with CPM as ${NAME}_BUILD pointing
+#  2. ADD (unlocked, csp_add_project only): registered with CPM as ${NAME}_BUILD pointing
 #     at the directory CPM actually fetched.  add_subdirectory recurses into the
 #     dependency's own dsl_* calls here, with no lock held, so circular dependencies
 #     work: CPM registers the name before add_subdirectory, so the cycle stops at its
 #     "already added" return.  Lock recording is on throughout, so the dependency's
 #     own packages, plain or dsl_*, reach the build's lock.
 #
-# OPTIONS: only dsl_add_repo applies them, and the first add wins.
+# OPTIONS: only csp_add_project applies them, and the first add wins.
 function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
-    # where real sources live: only a cache value (-DDGR_REPOS_DIR=...) can move it
-    if(DEFINED CACHE{DGR_REPOS_DIR})
-        get_filename_component(store "$CACHE{DGR_REPOS_DIR}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+    # where real sources live: only a cache value (-DCSP_REPOS_DIR=...) can move it
+    if(DEFINED CACHE{CSP_REPOS_DIR})
+        get_filename_component(store "$CACHE{CSP_REPOS_DIR}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
     else()
         set(store "${CMAKE_SOURCE_DIR}/deps")
     endif()
@@ -339,8 +341,8 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
 
     if(DEFINED _dgr_DIR)
         set(wanted "${_dgr_DIR}")
-    elseif(DEFINED PROJECT_NAME AND DEFINED DGR_${PROJECT_NAME}_REPOS_DIR)
-        set(wanted "${DGR_${PROJECT_NAME}_REPOS_DIR}/${NAME}")
+    elseif(DEFINED PROJECT_NAME AND DEFINED CSP_${PROJECT_NAME}_REPOS_DIR)
+        set(wanted "${CSP_${PROJECT_NAME}_REPOS_DIR}/${NAME}")
     else()
         set(wanted "${home}")
     endif()
@@ -354,7 +356,7 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
                 OR arg STREQUAL "NAME" OR arg STREQUAL "GIT_REPOSITORY"
                 OR arg STREQUAL "GIT_TAG")
             message(FATAL_ERROR
-                    "dsl_get_repo: Direct pass through of CPM ${arg} arg is not supported")
+                    "csp_get_project: Direct pass through of CPM ${arg} arg is not supported")
         endif()
     endforeach()
 
@@ -366,9 +368,9 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
         set(root_home "${CMAKE_SOURCE_DIR}")
 
         # `wanted` defaults to "where it already is", so a link is made only if DIR or
-        # DGR_<PROJECT_NAME>_REPOS_DIR asked for one.
+        # CSP_<PROJECT_NAME>_REPOS_DIR asked for one.
         if(NOT DEFINED _dgr_DIR AND NOT (DEFINED PROJECT_NAME
-                AND DEFINED DGR_${PROJECT_NAME}_REPOS_DIR))
+                AND DEFINED CSP_${PROJECT_NAME}_REPOS_DIR))
             set(wanted "${root_home}")
         endif()
 
@@ -418,7 +420,7 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
     # net for the FATAL_ERROR paths; the normal path releases explicitly below.
     file(LOCK "${_lockfile}" GUARD FUNCTION TIMEOUT 300 RESULT_VARIABLE locked)
     if(NOT locked EQUAL 0)
-        message(FATAL_ERROR "dsl_get_repo: timed out waiting for ${_lockfile}")
+        message(FATAL_ERROR "csp_get_project: timed out waiting for ${_lockfile}")
     endif()
     if(NOT overridden)
         git_ignore_entry("${_lockfile}")
@@ -456,7 +458,7 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
                     execute_process(COMMAND git remote add origin "${fetch_url}"
                             WORKING_DIRECTORY "${home}")
                 elseif(NOT "${_dgr_cur_origin}" STREQUAL "${fetch_url}")
-                    message(STATUS "dsl_get_repo: ${NAME}: origin ${_dgr_cur_origin} -> ${fetch_url}")
+                    message(STATUS "csp_get_project: ${NAME}: origin ${_dgr_cur_origin} -> ${fetch_url}")
                     execute_process(COMMAND git remote set-url origin "${fetch_url}"
                             WORKING_DIRECTORY "${home}")
                 endif()
@@ -500,7 +502,7 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
                     ${_dgr_UNPARSED_ARGUMENTS})
         endif()
 
-        set_property(GLOBAL PROPERTY DGR_FETCHED_${NAME} TRUE)
+        set_property(GLOBAL PROPERTY CSP_FETCHED_${NAME} TRUE)
     else()
         # already registered (by us earlier, or by a plain CPMAddPackage): reuse its record
         cpm_get_fetch_properties("${NAME}")
@@ -527,12 +529,12 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
     # Phase 2: ADD, no lock held  (lock recording is on, as everywhere)
     # ------------------------------------------------------------------
     set(pkg "${NAME}")
-    get_property(fetched GLOBAL PROPERTY DGR_FETCHED_${NAME})
+    get_property(fetched GLOBAL PROPERTY CSP_FETCHED_${NAME})
     if(NOT DOWNLOAD_ONLY_MODE AND fetched)
         # Add what was actually fetched (override, local source)
         set(src "${${NAME}_SOURCE_DIR}")
         if(src STREQUAL "" OR NOT IS_DIRECTORY "${src}")
-            message(WARNING "dsl_add_repo: nothing to add for ${NAME} (no source dir)")
+            message(WARNING "csp_add_project: nothing to add for ${NAME} (no source dir)")
         else()
             set(pkg "${NAME}_BUILD")
 
@@ -576,20 +578,39 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
     set(CPM_LAST_PACKAGE_NAME "${NAME}" PARENT_SCOPE)
 endfunction()
 
-# DOWNLOAD_ONLY mode: fetch only, no add_subdirectory, any OPTIONS are not applied
-function(dsl_get_repo NAME REPO TAG)
-    _dsl_repo_impl("${NAME}" "${REPO}" "${TAG}" YES ${ARGN})
-    foreach(var SOURCE_DIR BINARY_DIR ADDED)
-        set(${NAME}_${var} "${${NAME}_${var}}" PARENT_SCOPE)
+# Export some variables to caller:
+macro(_csp_export_results NAME)
+    foreach(_v SOURCE_DIR BINARY_DIR ADDED)
+        set(${NAME}_${_v} "${${NAME}_${_v}}" PARENT_SCOPE)
     endforeach()
     set(CPM_LAST_PACKAGE_NAME "${CPM_LAST_PACKAGE_NAME}" PARENT_SCOPE)
+    # later: also forward whatever the subproject set (see below)
+endmacro()
+
+
+# DOWNLOAD_ONLY mode: fetch only, no add_subdirectory, any OPTIONS are not applied
+function(csp_get_project NAME REPO TAG)
+    _dsl_repo_impl("${NAME}" "${REPO}" "${TAG}" YES ${ARGN})
+    _csp_export_results("${NAME}")
 endfunction()
 
+
 # Fetch and add targets into the build (no DOWNLOAD_ONLY YES)
-function(dsl_add_repo NAME REPO TAG)
+function(csp_add_project NAME REPO TAG)
     _dsl_repo_impl("${NAME}" "${REPO}" "${TAG}" NO ${ARGN})
-    foreach(var SOURCE_DIR BINARY_DIR ADDED)
-        set(${NAME}_${var} "${${NAME}_${var}}" PARENT_SCOPE)
-    endforeach()
-    set(CPM_LAST_PACKAGE_NAME "${CPM_LAST_PACKAGE_NAME}" PARENT_SCOPE)
+    _csp_export_results("${NAME}")
+endfunction()
+
+#backward compatibility shims:
+
+function(dsl_get_repo NAME)
+    message(AUTHOR_WARNING "dsl_get_repo is now csp_get_project")
+    csp_get_project("${NAME}" ${ARGN})
+    _csp_export_results("${NAME}")
+endfunction()
+
+function(dsl_add_repo NAME)
+    message(AUTHOR_WARNING "dsl_add_repo is now csp_add_project")
+    csp_add_project("${NAME}" ${ARGN})
+    _csp_export_results("${NAME}")
 endfunction()

@@ -86,11 +86,11 @@ check:  clone each locked repo (blobless, bare, temporary) and verify the pinned
                   cpm-package-lock.cmake is current.  It's not necessary if you already configured.
                  dsl_get_repo() already forces CPM_INCLUDE_ALL_IN_PACKAGE_LOCK=ON
                  If BUILD has no CMakeCache.txt it is created (`cmake -S SOURCE -B BUILD`, SOURCE
-                 defaulting to the lock file's directory; BUILD defaulting to .dgr_build when
+                 defaulting to the lock file's directory; BUILD defaulting to .csp_build when
                  --configure is used without --build) with a warning: that generic build may not
                  see the dependencies your production build does, so pass your own build dir with
                  --build when build options change dependencies, and avoid --prune on a generic build.
-                 When --build is omitted, .dgr_build is also configured automatically if the
+                 When --build is omitted, .csp_build is also configured automatically if the
                  directory or its cpm-package-lock.cmake is missing.
 """
 import argparse
@@ -102,7 +102,7 @@ import subprocess
 import sys
 import tempfile
 
-DEFAULT_BUILD_DIR = ".dgr_build"
+DEFAULT_BUILD_DIR = ".csp_build"
 
 DECLARE_BLOCK_RE = re.compile(r"^CPMDeclarePackage\(\s*([^\s)]+)(.*?)^\)", re.S | re.M)
 STRIP_BLOCK_RE = re.compile(r"(?:^#[^\n]*\n)?^CPMDeclarePackage\(\s*([^\s)]+)(.*?)^\)[ \t]*\n?", re.S | re.M)

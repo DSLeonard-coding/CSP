@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO_URL="https://github.com/DSLeonard-coding/DSLGetRepos"
+REPO_URL="https://github.com/DSLeonard-coding/CSP"
 REF="${DSL_GET_REPO_REF:-master}"
 DEST="${1:-.}"
 
@@ -68,13 +68,13 @@ while IFS= read -r line; do
     [ -n "$line" ] || continue
     if ! grep -qxF -- "$line" "$IGNORE_DST"; then
         if [ "$added" -eq 0 ]; then
-            echo "# added by DSLGetRepos" >> "$IGNORE_DST"
+            echo "# added by DSLeonard-coding/CSP" >> "$IGNORE_DST"
         fi
         printf '%s\n' "$line" >> "$IGNORE_DST"
         added=$((added + 1))
     fi
 done <<'EOF'
-.dgr_build/
+.csp_build/
 source-overrides.cmake
 package-lock.local.cmake
 .developing
