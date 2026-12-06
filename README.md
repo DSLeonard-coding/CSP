@@ -1,24 +1,25 @@
 # CSP
-Cmake Sub-Projects.  Powered by [CPM](https://github.com/cpm-cmake/cpm.cmake)
+CMake Sub-Projects.  Powered by [CPM](https://github.com/cpm-cmake/cpm.cmake)
 D.S. Leonard, 2026, MIT with attribution
 
-Drop-in  "one-liner" git-submodule replacement: An in-tree-wrapper to modern CPM package management for C++, providing fixed submodule-like linked source paths, with added uv-like branch-tracked locking and overrides functionality, multi-build file locking, and mixed 
+Drop-in  "one-liner" git-submodule replacement: An in-tree-wrapper to modern CPM subproject management for C++, providing fixed submodule-like linked source paths, with added uv-like branch-tracked locking and overrides functionality, multi-build file locking, and mixed 
  DOWNLOAD_ONLY calls.
 
 **This is ALPHA, anything may change, even the name and URL, and I may force push, but it works for me. Reports are appreciated***  
 
 The original CPM.cmake managed by Lars Melchior, is included with this from: https://github.com/cpm-cmake/cpm.cmake
 
-DSLGetRepo provides the wrapper for submodule drop-in replacement, in-place build, source directory linking, sha-locking for branch tracking, and parallel build compatibility(mutexes).
+CSP provides the wrapper for submodule drop-in replacement, in-place build, source directory linking, sha-locking for branch tracking, and parallel build compatibility(mutexes).
 
-Uses download-only by default (options may come), so its compatible with your existing submodule build structures.
+Uses download-only by default (options may come), so its compatible with your existing submodule build structures. P stands for project, a break from CPM and some "package" 
+naming history is kept (lockfile and CPM options).
 
 
 ## Installation:
 This is the project manager so you can't project manage it, maybe a cookie cutter someday lol.
-(or better, something like https://github.com/DSLeonard-coding/DSLeonard-pylaunch) )
+(or better, something like https://github.com/DSLeonard-coding/DSLeonard-pylaunch) \
 
-From your projects root just do this to copy in the files:
+From your project's root just do this to copy in the files:
 ```
 wget -qO- https://raw.githubusercontent.com/DSLeonard-coding/CSP/master/install.sh | sh && . "$HOME/.local/bin/env"
 ```
@@ -27,13 +28,13 @@ wget -qO- https://raw.githubusercontent.com/DSLeonard-coding/CSP/master/install.
 
 in your CMakeLists.txt just do this to load it:
 ```
-include(cmake/CPM/DSLGetRepo.cmake)
+include(cmake/CPM/CSP.cmake)
 ```
 
 Then just load a dependency project, Ex, other userful .cmake files included in DSLeonard-cmake:
 
 ```
-dsl_get_repo( DSLeonard-cmake_SRC https://github.com/DSLeonard-coding/DSLeonard-cmake master)
+csp_get_project( DSLeonard-cmake_SRC https://github.com/DSLeonard-coding/DSLeonard-cmake master)
 ```
 and you get the directory in <NAME>_SOURCE_DIR to use as needed. For example:
 ```
@@ -41,27 +42,27 @@ if(TARGET "DSLeonard-cmake")
   add_subdirectory(${DSLeonard-cmake_SRC_SOURCE_DIR}) 
 endif
 ```
-That version wraps CPM's DOWNLOAD_ONLY option, and has some advantages because it works with non-project (no CMakeLists.txt) directories, and i'ts easier to control variables for the add_subdirectory call, but you can do the add_subdirectory
+That version wraps CPM's DOWNLOAD_ONLY option, and has some advantages because it works with non-project (no CMakeLists.txt) directories, and it's easier to control variables for the add_subdirectory call, but you can do the add_subdirectory
 in one step (and still set variables) with:
 
 ```
-dsl_add_repo( DSLeonard-cmake https://github.com/DSLeonard-coding/DSLeonard-cmake master OPTIONS "SOMEVAR VALUE")
+csp_add_project( DSLeonard-cmake https://github.com/DSLeonard-coding/DSLeonard-cmake master OPTIONS "SOMEVAR VALUE")
 ```
 or for ssh access (for **private repos**) use the git syntax:
 ```
-dsl_add_repo( DSLeonard-cmake git@github.com:DSLeonard-coding/DSLeonard-cmake master OPTIONS "SOMEVAR VALUE")
+csp_add_project( DSLeonard-cmake git@github.com:DSLeonard-coding/DSLeonard-cmake master OPTIONS "SOMEVAR VALUE")
 ```
 (In the future I hope to auto-switch to ssh when needed, so the syntax won't need to change, but there are some difficulties with implementing that. )
 
 
-The two commands (get and add versions) are identical, except the former passes `DOWNLOAD_ONLY YES`to CPM, where the latter simply calls add_subdirectory automatically, but only the first time it is requested, automatically avoiding duplicate call errors without the need for the conditional guard. **Unlike with direct, CPM, you _can_ mix use of these for the same package name, even when using lock files!** Notably dsl_add_repo loses access to variables that are PARENT_SCOPE in the add_subdirectory call, but you can only do that from one place anyway, even with git-submodules. (future possibilities exist).
+The two commands (get and add versions) are identical, except the former passes `DOWNLOAD_ONLY YES`to CPM, where the latter simply calls add_subdirectory automatically, but only the first time it is requested, automatically avoiding duplicate call errors without the need for the conditional guard. **Unlike with direct, CPM, you _can_ mix use of these for the same project name, even when using lock files!** Notably csp_add_project loses access to variables that are PARENT_SCOPE in the add_subdirectory call, but you can only do that from one place anyway, even with git-submodules. (future possibilities exist).
 
-They both provide the resolved source directory in \<NAME>_SOURCE_DIR, and the latter provides the binary build directory (second parameter to add_subdirectory) in \<NAME>_BINARY_DIR, where \<NAME> is the first argument to dsl_get_repo. 
+They both provide the resolved source directory in \<NAME>_SOURCE_DIR, and the latter provides the binary build directory (second parameter to add_subdirectory) in \<NAME>_BINARY_DIR, where \<NAME> is the first argument to csp_get_project. 
 
  
 **If you need to fix the path (to where you had your submodule for example)** see [explicit path parameter](#explicit-path-parameter-and-migrating-from-submodules) below.
 
-For the particular package in the example, the add_subdirectory does nothing of value, and I just use the resulting source variable like this:
+For the particular project in the example, the add_subdirectory does nothing of value, and I just use the resulting source variable like this:
 ```
 #example usage of source path:
 set(DSL_CMAKE_PATH "${DSLeonard-cmake_SOURCE_DIR}/cmake/DSL/")
@@ -69,12 +70,12 @@ include("${DSL_CMAKE_PATH}/cern/Geant4_Target.cmake")
 ```
 
 - The branch can be a tag, sha, or any ref, but it's more flexible to set a branch and use [locking](#branch-tracking-lock-updating-and-local-overrides) to point to a commit.
-- The first parameter is the name.  The important thing is that all projects that include the package agree on the name. They don't have to agree on the source or even reference, but the name associates them.  Convention is to use the cmake project name in CMakeLists.txt.
+- The first parameter is the name.  The important thing is that all projects that include the subproject agree on the name. They don't have to agree on the source or even reference, but the name associates them.  Convention is to use the cmake project name in CMakeLists.txt.
 
-- By default, the sources go in `dependencies/`.  For example:  `dependencies/DSleonard-cmake`
-- Even if a lower project has a DSLGetRepo  dep it will go in the top level dependencies, but be sym-linked to all.
-- Deps that are not themselves DSLGetRepo or CPM enabled should still work fine, but will use their own build directories, usually in your build directories.
-- Non-CPM deps from any git repo also work fine.  You will just get the files in dependencies/my_deps, and the path to them.
+- By default, the sources go in `deps/`.  For example:  `deps/DSleonard-cmake`
+- Even if a lower project has a CSP  dep it will go in the top level dependencies, but be sym-linked to all.
+- Deps that are not themselves CSP or CPM enabled should still work fine, but will use their own build directories, usually in your build directories.
+- Non-CPM deps from any git repo also work fine.  You will just get the files in deps/my_deps, and the path to them.
 - See full CPM documentation.
 
 
@@ -93,7 +94,7 @@ include("${DSL_CMAKE_PATH}/cern/Geant4_Target.cmake")
 * [Usage](#usage)
 * [Motivation and Overview](#motivation-and-overview)
 * [Core CPM features inherited:](#core-cpm-features-inherited)
-* [DSLGetRepos features](#dslgetrepos-features)
+* [CSP features](#csp-features)
 * [Explicit path parameter and migrating from submodules.](#explicit-path-parameter-and-migrating-from-submodules)
 * [Explicit source directories](#explicit-source-directories)
 * [Optional Variables and passthrough arguments to CPM/FetchContent/ExternalProject_Add() and add_subdirectory()](#optional-variables-and-passthrough-arguments-to-cpmfetchcontentexternalproject_add-and-add_subdirectory)
@@ -112,7 +113,7 @@ include("${DSL_CMAKE_PATH}/cern/Geant4_Target.cmake")
 
 
 ## Motivation and Overview
-CPM does most of the work here, but DSLGetRepos adds fixed symlink paths relative to each dependency tree individually, and improved branch-following and sha updating.   The first part is a mixed blessing.  For modularity and simplified installs, it's better not to have tight coupling between the directory structures of your projects and their dependencies, which is generally the cmake philosophy.  But a) not everything you want to include is even cmake-based and b) not everything is ideal.    **By fixing symlinks to sources within each dependency we create a stable source layout that matches any legacy submodule layout, or any non-cmake needs, and reduce headache of distributing a directory variable to everything that needs it.** 
+CPM does most of the work here, but CSP adds fixed symlink paths relative to each dependency tree individually, and improved branch-following and sha updating.   The first part is a mixed blessing.  For modularity and simplified installs, it's better not to have tight coupling between the directory structures of your projects and their dependencies, which is generally the cmake philosophy.  But a) not everything you want to include is even cmake-based and b) not everything is ideal.    **By fixing symlinks to sources within each dependency we create a stable source layout that matches any legacy submodule layout, or any non-cmake needs, and reduce headache of distributing a directory variable to everything that needs it.** 
 
 For what it's worth, CPM is relatively new, around 2019, based on cmake FetchContent that only arrived in 2018.
 
@@ -122,11 +123,11 @@ For what it's worth, CPM is relatively new, around 2019, based on cmake FetchCon
 - Provides transitive dependency handling, locking(reproducible deps per commit), and overrides, without duplication or multiple versions of deps.
 - Like submodules, can pull from any kind of source, doesn't have to be cmake or CPM. 
 
-## DSLGetRepos features
+## CSP features
 - One line configuration per repo. 
 - Supports in-tree build/devel workflow.
 - Optional explicit destination paths allow drop-in replacement for git submodules without changing any directory structure.  **Ie all your symlinks or script references to the source still work!!** (only exceptions are rare commands that can't follow symlinks).
-- Sources are only downloaded once, to top-level dependencies/\<NAME> by default (or ${DGR_REPOS_DIR} if defined), duplicates are symlinked.
+- Sources are only downloaded once, to top-level deps/\<NAME> by default (or ${CSP_REPOS_DIR} if defined), duplicates are symlinked.
 - Along with accompanying scripts, provides follow-branches, relock-commits-to-sha, workflow for transitive/duplicate deps. (IE commits lock dependencies to specific git sha's, but between commits you can auto-update those shas along the branch: inspired by uv lockfiles but also by `git submodules update --remote --recursive`)
 - Add .developing file to any dependency directory to develop the dependency repo in-place and prevent automated updates. (be careful to test your development on committed lockfile commit sha's though) 
 - Auto-handles/creates .gitignore entries of dependency directories.
@@ -137,10 +138,10 @@ For what it's worth, CPM is relatively new, around 2019, based on cmake FetchCon
 
 ## Explicit path parameter and migrating from submodules.
 
-You can set the source path that your project expects to see the source in explicitly by adding an extra DIR parameter to dsl_get_repo. like this: 
+You can set the source path that your project expects to see the source in explicitly by adding an extra DIR parameter to csp_get_project. like this: 
 
 ```
-dsl_get_repo( 
+csp_get_project( 
       DSLeonard-cmake 
       https://github.com/DSLeonard-coding/DSLeonard-cmake 
       master 
@@ -153,24 +154,24 @@ It takes either an absolute path or a path relative to the CMakeLists.txt that m
 
 Alternatively you can set a per-project dependency directory with 
 ```
-set(DGR_${PROJECT_NAME}_REPOS_DIR  "somepath"
+set(CSP_${PROJECT_NAME}_REPOS_DIR  "somepath"
 ```
-and you will get symlinks to all your deps in there.  This replaces the default of dependencies/   For the top level project this is equal to `DGR_REPOS_DIR` by default, and the real source is installed there, not a symlink.
+and you will get symlinks to all your deps in there.  This replaces the default of deps/   For the top level project this is equal to `CSP_REPOS_DIR` by default, and the real source is installed there, not a symlink.
 
-The code refuses to replace a populated directory, so if migrating from a submodule you first must git submodule deinit and git rm the directory, before loading the code there with dsl_get_repo. 
+The code refuses to replace a populated directory, so if migrating from a submodule you first must git submodule deinit and git rm the directory, before loading the code there with csp_get_project. 
 
 
 ## Explicit source directories
-The explicit path mechanisms to dsl_get_repo tell where to link sources into the source trees, but you can also separately control where the real sources live.  Set all of these before calling dsl_get_repo().
+The explicit path mechanisms to csp_get_project tell where to link sources into the source trees, but you can also separately control where the real sources live.  Set all of these before calling csp_get_project().
 
 CPM has a default override mechanism to set source paths.  
 set `CPM_\<NAME>_SOURCE` to a path to use that as an override for the source location.  This is an alternative to adding .developing to the fetched location.
 For this though, you have to put the source there yourself, with a git clone for example. 
 
-DSLGetRepos also provides the `${DGR_REPOS_DIR}` CACHE variable that defines a single directory where all your sources can be found.  This has the advantage that dsl_get_repo will auto-install into them or auto update them all if they do not exist or are not marked with .developing.  To avoid subproject overriding it, it can only be set with -DDGR_REPOS_DIR="somepath"  or an explicit cache set
+CSP also provides the `${CSP_REPOS_DIR}` CACHE variable that defines a single directory where all your sources can be found.  This has the advantage that csp_get_project will auto-install into them or auto update them all if they do not exist or are not marked with .developing.  To avoid subproject overriding it, it can only be set with -DCSP_REPOS_DIR="somepath"  or an explicit cache set
 
 ```
-set(DGR_REPOS_DIR "/some/path" CACHE PATH "Where dsl_get_repo stores real clones")
+set(CSP_REPOS_DIR "/some/path" CACHE PATH "Where csp_get_project stores real clones")
 ```
 
 This can be one way to switch back and forth between external development sources and internal sources. But you still need to add .developing to every source path.
@@ -179,26 +180,26 @@ This can be one way to switch back and forth between external development source
 
 ## Optional Variables and passthrough arguments to CPM/FetchContent/ExternalProject_Add() and add_subdirectory()
 
-Because dsl_add_repo is a function, your variables are not in scope when add_subdirectory is called.  CPM has an option called OPTIONS that dsl_add_repo passes through, and it takes a list of pairs of NAME VALUE and sets VALUE to the variable NAME before calling add subdirectory.  Because DSLGetRepos now allows mixed calls for DOWNLOAD_ONLY, it can be easier just to use dsl_get_repo, and o the add_subdirectory call yourself.
+Because csp_add_project is a function, your variables are not in scope when add_subdirectory is called.  CPM has an option called OPTIONS that csp_add_project passes through, and it takes a list of pairs of NAME VALUE and sets VALUE to the variable NAME before calling add subdirectory.  Because CSP now allows mixed calls for DOWNLOAD_ONLY, it can be easier just to use csp_get_project, and o the add_subdirectory call yourself.
 
-As discussed elsewhere the scripts accept `\$\{DGR\_\$\{PROJECT_NAME\}\_REPOS_DIR\}` (defined before calling dsl_get_repo, defines where all deps will be included or linked for this project).  
-Default is `dependencies/`,   Also    `\$\{DGR\_REPOS_DIR}` defines where the real sources will exist or download to when called as the top project.  They will still be linked to `\$\{DGR\_$\{PROJECT_NAME}\_REPOS_DIR}` or the explicit DIR option for all projects. 
+As discussed elsewhere the scripts accept `\$\{CSP\_\$\{PROJECT_NAME\}\_REPOS_DIR\}` (defined before calling csp_get_project, defines where all deps will be included or linked for this project).  
+Default is `deps/`,   Also    `\$\{CSP\_REPOS_DIR}` defines where the real sources will exist or download to when called as the top project.  They will still be linked to `\$\{CSP\_$\{PROJECT_NAME}\_REPOS_DIR}` or the explicit DIR option for all projects. 
 
-Extra parameters to dsl_get_repo pass through to CPM, which passes through extra parameters to `FetchContent_populate()` which further passes to `ExternalProject_Add()`.  It's turtles all the way down.  
+Extra parameters to csp_get_project pass through to CPM, which passes through extra parameters to `FetchContent_populate()` which further passes to `ExternalProject_Add()`.  It's turtles all the way down.  
 
 
 ## In-tree Developing overrides
 
-There are at least two ways to override a package source. To develop within the tree, you can add an empty .developing file to any source directory.  
+There are at least two ways to override a subproject source. To develop within the tree, you can add an empty .developing file to any source directory.  
 
 This will override updates to that source, allowing development in place.   In this workflow you will need to commit and backup untracked files before removing the .developing, and  this means you have to be careful that you test the same versions that you lock in your commits.  But this provides a low-friction way to get all the dep repos and make quick commits/pushes if/when needed.  Also, so long as you auto-update your lock shas and pull the latest commit from the branch that your locks are tracking, you end up testing the same shas you're committing anyway. But for the long run it might be better to have external repos for development override. 
 
-That comes to the other ways to override.  You can directly set CPM_<PackageName>_SOURCE_DIR in your cmake, but it's not recommended because this bypasses the robust lock and override system that ships with DSLGetRepos. Instead, see the next section.
+That comes to the other ways to override.  You can directly set CPM_<Name>_SOURCE_DIR in your cmake, but it's not recommended because this bypasses the robust lock and override system that ships with CSP. Instead, see the next section.
 
 
 ## Branch, tracking, lock-updating, and local overrides.
 
-DSLGetRepos comes with a very flexible value-added lock file handling system for updating locks along branches and/or applying local overrides.  Most of this is provided by lock-deps.py although support for the overrides is needed in the wrapper, for two reasons: 1)  CPM can only read one lock file, and needs to be told which one when overrides are active. 2) Switching overrides on and off can switch repo sources, and FetchContent and CPM  don't modify the origin in the already cached repo, so the wrapper has to. The alternative for 1) is we'd have to temporarily modify the shared lock file with local overrides, which would result in unintentional lock commits.
+CSP comes with a very flexible value-added lock file handling system for updating locks along branches and/or applying local overrides.  Most of this is provided by lock-deps.py although support for the overrides is needed in the wrapper, for two reasons: 1)  CPM can only read one lock file, and needs to be told which one when overrides are active. 2) Switching overrides on and off can switch repo sources, and FetchContent and CPM  don't modify the origin in the already cached repo, so the wrapper has to. The alternative for 1) is we'd have to temporarily modify the shared lock file with local overrides, which would result in unintentional lock commits.
 
 The system uses four primary files, but only two should be user edited.   These are:
 
@@ -210,9 +211,9 @@ Auto Generated:
 - **package-lock.cmake** :  The shared (on git) lock file. This is the law of what dependencies to use when someone checks out a commit. 
 - **package-lock.local.cmake** :  The lock file used when/if local overrides are active. Add it to .gitignore.
 
-You'll also want to .gitignore .dgr_build/ , the throw-away build directory.
+You'll also want to .gitignore .csp_build/ , the throw-away build directory.
 
-The shared lock file gets a checksum stamp and the DSLGetRepos wrapper validates it.  If the stamp changes, local locks are disabled until updated again.  This means if you check out a new branch, you always get its locks until you re-apply overrides. 
+The shared lock file gets a checksum stamp and the CSP wrapper validates it.  If the stamp changes, local locks are disabled until updated again.  This means if you check out a new branch, you always get its locks until you re-apply overrides. 
 
 ### Quick Use
 
@@ -220,12 +221,12 @@ Normal usage is, do this:
 ```
 lock-deps.py sync 
 ```
-to add any new packages to your package-sources.cmake, and make an initial pin in the lock.  
+to add any new subproject to your package-sources.cmake, and make an initial pin in the lock.  
 For the first time run this is not different from:
 ```
 lock-deps.py update --all
 ```
-The difference is that sync will not touch existing locks, and update always updates locks of branch-ref sources to the tip of the branch, with the exception that if the tip only differs (diffs) by lockfiles, it does not update.  Instead of `--all` you can specify a list of package names to update.
+The difference is that sync will not touch existing locks, and update always updates locks of branch-ref sources to the tip of the branch, with the exception that if the tip only differs (diffs) by lockfiles, it does not update.  Instead of `--all` you can specify a list of subproject names to update.
 
 After running either, you can edit your sources in package-sources.cmake to determine behavior of future lock updates.
 
@@ -233,7 +234,7 @@ This uses a throw-away cmake build directory by default for convenience.  If you
 
 ### package-sources.cmake: Repos, branch-following, pinning and more.
 
-In `package-sources.cmake`. you can edit what repo will be published in the public lock file to find each package.
+In `package-sources.cmake`. you can edit what repo will be published in the public lock file to find each subproject.
 Presently it can be `https://server/Group/project` or git format: `git@server:Group/project`.  In the future hopefully the option will be auto determined.   
 
 You can edit the git reference used to find the source, the GIT_TAG field.
@@ -241,7 +242,7 @@ You can edit the git reference used to find the source, the GIT_TAG field.
 For GIT_TAG you can write a branch, tag or sha.   When you lock (with update) [normally](#nolock-and-circular-deps) all three will be resolved to a specific sha, but a branch will be resolved to the last sha on the tip, allowing you to easily relock to the latest commit before committing your work.
 
 ### Overrides 
-You can develop with local overrides by creating a source-overrides.cmake.  You can make one just by copying and editing the package-sources.cmake.  If there is a package you don't want to override, it's better to remove them from the source-overrides.cmake, and they will follow your shared locks.
+You can develop with local overrides by creating a source-overrides.cmake.  You can make one just by copying and editing the package-sources.cmake.  If there is a subproject you don't want to override, it's better to remove them from the source-overrides.cmake, and they will follow your shared locks.
 
 
 Then lock it with:
@@ -249,9 +250,9 @@ Then lock it with:
 lock-deps.py update --all --overrides 
 ```
 
-This will create the local lock file and DSLGetRepos will automatically detect and use it, unless the shared lock file gets changed by something else, like a checkout.  Then it reverts back to the shared locks until you `update --overrides` again.  If new packages are added to the project, you can copy in overrides by hand 
+This will create the local lock file and CSP will automatically detect and use it, unless the shared lock file gets changed by something else, like a checkout.  Then it reverts back to the shared locks until you `update --overrides` again.  If new subprojects are added to the project, you can copy in overrides by hand 
 
-Without --share, the two locks are independent. The shared lock is always updated from package-sources.cmake as if there were no overrides, so one run keeps it fully maintained. Each overridden package also gets its own lock, resolved from the override and written only to package-lock.local.cmake. Those local locks are kept between runs: sync --overrides leaves them alone, and only update NAME --overrides (or --all-overrides) re-resolves them. Editing source-overrides.cmake does not invalidate them. Run update NAME --overrides when you want the new target.
+Without --share, the two locks are independent. The shared lock is always updated from package-sources.cmake as if there were no overrides, so one run keeps it fully maintained. Each overridden subproject also gets its own lock, resolved from the override and written only to package-lock.local.cmake. Those local locks are kept between runs: sync --overrides leaves them alone, and only update NAME --overrides (or --all-overrides) re-resolves them. Editing source-overrides.cmake does not invalidate them. Run update NAME --overrides when you want the new target.
 
 There are flexible tools for using and syncing your overrides. 
 
@@ -260,7 +261,8 @@ You can override any or all of the following:
 -repo location including `file:///path/to/git/repo`
 -presently access method (https vs git although auto-fallback may appear in the future)
 -nolock, see [the section on this](#nolock-and-circular-deps) below.  This allows unlocked branches.
--SOURCE_DIR:  This is where the source will go, not where it comes from.  It's not recommended to override this, and may not even be supported in the future by DSLGetRepo. Let the code determine where things go.
+-SOURCE_DIR:  This is where the source will go, not where it comes from.  It's not recommended to override this, and may not even be supported in the future by CSP. Let the code determine where things go.
+
 
 
 Simply adding the --share option:
@@ -271,22 +273,23 @@ will write the override-driven locks to both the local and shared lock files.  T
 
 A related workflow would be to switch your source-overrides to master, but still pointed at a local git for the dep, so you can lock real master commits after merging but before pushing. 
 
-There is also a convenience flag to specify all overridden packages for update:
+There is also a convenience flag to specify all overridden subprojects for update:
 ```
 lock-deps.py update --all-overrides   
 ```
-`--all-overrides` implies --overrides but says to update the overridden packages.  It works with or without `--share`.
+`--all-overrides` implies --overrides but says to update the overridden subprojects.  It works with or without `--share`.
 
 
 ### #nolock and circular deps
-Adding #nolock  after a branch reference will prevent it from being locked in the lock file.   This means whoever checks out your commit will not get a deterministic commit for that dependency.  They will get the latest commit at the time they check it out.  This is not usually desirable for reproducibility. But it can have uses.  For example if you have a library that downloads a demo that uses it.  The library does not actually depend on the demo, and using an un-locked reference avoids the chicken-and-egg problem of which package locks first.  You can't commit until after you've locked, and you can't publish a lock without committing.  So publish a branch lock of the demo in the library, commit and push, and the demo locks your commit.  This has to be done carefully though, because subprojects don't use their own locks for their own deps.  in fact in DSLGetRepos, a subproject referencing the parent will get a direct link to the parent.  But if you run a fresh cmake inside the subproject, then it downloads with its own locks.
+Adding #nolock  after a branch reference will prevent it from being locked in the lock file.   This means whoever checks out your commit will not get a deterministic commit for that dependency.  They will get the latest commit at the time they check it out.  This is not usually desirable for reproducibility. But it can have uses.  For example if you have a library that downloads a demo that uses it.  The library does not actually depend on the demo, and using an un-locked reference avoids the chicken-and-egg problem of which subproject locks first.  You can't commit until after you've locked, and you can't publish a lock without committing.  So publish a branch lock of the demo in the library, commit and push, and the demo locks your commit.  This has to be done carefully though, because subprojects don't use their own locks for their own deps.  in fact in CSP, a subproject referencing the parent will get a direct link to the parent.  But if you run a fresh cmake inside the subproject, then it downloads with its own locks.
 
-With `#nolock` after a branch in source-overrides, you can keep a dep completely free to pull from the latest branch at configure time, and DSLGetRepos should (needs testing) force CPM's cache to update these.  This could be useful during development to reduce locking burden, but probably only if you are planning on squashing the branch later, because it will create non-reproducible commits generally.  Unless you're squash-merging, it's probably better not to do this.
+With `#nolock` after a branch in source-overrides, you can keep a dep completely free to pull from the latest branch at configure time, and CSP should (needs testing) force CPM's cache to update these.  This could be useful during development to reduce locking burden, but probably only if you are planning on squashing the branch later, because it will create non-reproducible commits generally.  Unless you're squash-merging, it's probably better not to do this.
 
+An example of a creative use is to simply add #nolock in your overrides while still pointing to the remote repos.  This will checkout all your sub-projects on the tip of their branch.  Then you can develop all your sub-repos inside the tree of your top repo while advancing commits manually. You can manually checkout a branch inside any of them anyway, but this could maybe save a step.  Adding the .developing tag file can help avoid errors but CPM usually won't overwrite changes. 
 
 
 ## Different calls, same repo:
 
-CPM cannot mix DOWNLOAD_ONLY YES calls with normal (implicit add_subdirectory) calls to the same repo NAME.  DSLGetRepo can. It wraps the calls through different package names internally but translates locking/directories and variables to the user.
+CPM cannot mix DOWNLOAD_ONLY YES calls with normal (implicit add_subdirectory) calls to the same repo NAME.  CSP can. It wraps the calls through different subproject names internally but translates locking/directories and variables to the user.
 
-The first call (and locks or overrides) will determine the download URL and tag.  The first dsl_add_repo call will set the options.
+The first call (and locks or overrides) will determine the download URL and tag.  The first csp_add_project call will set the options.
