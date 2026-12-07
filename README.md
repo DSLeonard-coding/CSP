@@ -2,8 +2,8 @@
 CMake Sub-Projects.  Powered by [CPM](https://github.com/cpm-cmake/cpm.cmake)
 D.S. Leonard, 2026, MIT with attribution
 
-Drop-in  "one-liner" git-submodule replacement: An in-tree-wrapper to modern CPM subproject management for C++, providing fixed submodule-like linked source paths, with added uv-like branch-tracked locking and overrides functionality, multi-build file locking, and mixed 
- DOWNLOAD_ONLY calls.
+Drop-in  "one-liner" git-submodule replacement: An in-tree-wrapper to modern CPM subproject management for C++, providing fixed submodule-like linked source paths, with an added transitive dependency manifest with branch-tracked locking and overrides functionality,  multi-build file locking, mixed 
+ DOWNLOAD_ONLY calls. 
 
 **This is ALPHA, anything may change, even the name and URL, and I may force push, but it works for me. Reports are appreciated***  
 
@@ -130,9 +130,10 @@ For what it's worth, CPM is relatively new, around 2019, based on cmake FetchCon
 - Sources are only downloaded once, to top-level deps/\<NAME> by default (or ${CSP_REPOS_DIR} if defined), duplicates are symlinked.
 - Along with accompanying scripts, provides follow-branches, relock-commits-to-sha, workflow for transitive/duplicate deps. (IE commits lock dependencies to specific git sha's, but between commits you can auto-update those shas along the branch: inspired by uv lockfiles but also by `git submodules update --remote --recursive`)
 - Add .developing file to any dependency directory to develop the dependency repo in-place and prevent automated updates. (be careful to test your development on committed lockfile commit sha's though) 
+- Set "GIT_REF" to :EDITABLE for local file (not git-fetch) sources.
 - Auto-handles/creates .gitignore entries of dependency directories.
 - Supports Multi-build environments like Clion, with single download (arranges mutex to control concurrent access to CPMAddPackage to avoid git conflicts).
-- Allows mixed use of DOWNLOAD_ONLY CPM option.
+- Allows mixed use of DOWNLOAD_ONLY CPM option for the same NAME.
 
 
 
@@ -194,7 +195,7 @@ There are at least two ways to override a subproject source. To develop within t
 
 This will override updates to that source, allowing development in place.   In this workflow you will need to commit and backup untracked files before removing the .developing, and  this means you have to be careful that you test the same versions that you lock in your commits.  But this provides a low-friction way to get all the dep repos and make quick commits/pushes if/when needed.  Also, so long as you auto-update your lock shas and pull the latest commit from the branch that your locks are tracking, you end up testing the same shas you're committing anyway. But for the long run it might be better to have external repos for development override. 
 
-That comes to the other ways to override.  You can directly set CPM_<Name>_SOURCE_DIR in your cmake, but it's not recommended because this bypasses the robust lock and override system that ships with CSP. Instead, see the next section.
+That comes to the other ways to override.  You can directly set CPM_<Name>_SOURCE_DIR in your cmake, but it's not recommended because this bypasses the robust lock and override system that ships with CSP. Instead, see the next section and especically the [Editable Non-git sources section](#editable-and-non-git-sources)
 
 
 ## Branch, tracking, lock-updating, and local overrides.
@@ -286,6 +287,20 @@ Adding #nolock  after a branch reference will prevent it from being locked in th
 With `#nolock` after a branch in source-overrides, you can keep a dep completely free to pull from the latest branch at configure time, and CSP should (needs testing) force CPM's cache to update these.  This could be useful during development to reduce locking burden, but probably only if you are planning on squashing the branch later, because it will create non-reproducible commits generally.  Unless you're squash-merging, it's probably better not to do this.
 
 An example of a creative use is to simply add #nolock in your overrides while still pointing to the remote repos.  This will checkout all your sub-projects on the tip of their branch.  Then you can develop all your sub-repos inside the tree of your top repo while advancing commits manually. You can manually checkout a branch inside any of them anyway, but this could maybe save a step.  Adding the .developing tag file can help avoid errors but CPM usually won't overwrite changes. 
+
+### Editable and Non-git Sources
+
+There are many ways to work with local sources with CSP, and even ongoing work to reduce friction for them.  You can use the .developing file for in-tree development, convenient because you clone everything at once, or overrides with local master/main or develop branches, with or without #nolock, and a potential future feature of following HEAD locally so you don't have to choose between master or develop.
+
+By using
+
+```
+GIT_TAG :EDITABLE
+```
+in either your  `source-overrides.cmake` or `package-sources.cmake` (usually less sensible than the first), you set the source to an editable local file source, symlinked into the default or selected location in the source tree.  The GIT_REPOSITORY field in that case provides the source directory either as a standard path string, absolute or relative (relative to ${CMAKE_SOURCE_DIR}), or as a file:///your/absolute/path  URI style entry.  Relative `file:`  syntax is not accepted because it's not interchangeable ble with a branch selection anyway.  Just use "my/relative/path" instead.  "~/your/path" also works, but only for overrides. 
+
+:EDITABLE propogates to the local lockfile but --share does not send it to the shared lock file.  You will get the resolved shared lock there still. Explicit :EDITABLE does work from package-sources.cmake (shared manifest), with relative paths.  It fails --check with absolute paths unless --allow-absolute-shared-paths is specified. 
+
 
 
 ## Different calls, same repo:

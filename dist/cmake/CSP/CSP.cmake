@@ -197,10 +197,20 @@ function(make_symlink link target)
         if(IS_DIRECTORY "${link}" AND NOT children)
             file(REMOVE_RECURSE "${link}")       # empty dir, e.g. uninitialised submodule
         else()
-            message(FATAL_ERROR
-                    "csp_get_project: cannot symlink ${link} -> ${target}: "
-                    "path exists and is not an empty directory or symlink. "
-                    "Remove it (or deinit the old submodule) and reconfigure.")
+            _dgr_is_disposable_clone("${link}" disposable)
+            # never delete a tree that the link's target lives inside
+            string(FIND "${real_target}/" "${real_link}/" inside)
+            if(disposable AND NOT inside EQUAL 0)
+                message(STATUS "csp_get_project: removing unclaimed clone ${link} "
+                        "(replaced by a link to ${target})")
+                file(REMOVE_RECURSE "${link}")
+            else()
+                message(FATAL_ERROR
+                        "csp_get_project: cannot symlink ${link} -> ${target}: "
+                        "path exists and is not an empty directory or symlink, and it is "
+                        "not a disposable clone (it has .developing, local changes, or is "
+                        "not a plain git clone).  Move or remove it and reconfigure.")
+            endif()
         endif()
     endif()
 
@@ -271,6 +281,64 @@ function(_dgr_follow_branch dir url tag)
     endif()
 endfunction()
 
+function(_dgr_normalize_editable_path NAME input result)
+    set(p "${input}")
+
+    if(p MATCHES "^file:")
+        if(p MATCHES "^file://localhost/(.*)$")
+            set(p "/${CMAKE_MATCH_1}")                # file://localhost/x -> /x
+        elseif(p MATCHES "^file:///(.*)$")
+            set(p "/${CMAKE_MATCH_1}")                # file:///x -> /x
+        elseif(p MATCHES "^file:/([^/].*)$")
+            set(p "/${CMAKE_MATCH_1}")                # file:/x -> /x (legal, rare)
+        else()
+            message(FATAL_ERROR
+                    "csp_get_project: ${NAME}: unsupported file URL '${input}' "
+                    "(remote hosts are not supported)")
+        endif()
+        # file:///C:/x -> "/C:/x": drop the slash before a Windows drive letter
+        if(p MATCHES "^/[A-Za-z]:/")
+            string(SUBSTRING "${p}" 1 -1 p)
+        endif()
+        # percent-decode (%20 etc.); only file URLs are encoded, plain paths are literal
+        set(decoded "")
+        while(p MATCHES "^([^%]*)%([0-9A-Fa-f][0-9A-Fa-f])(.*)$")
+            math(EXPR code "0x${CMAKE_MATCH_2}")
+            string(ASCII ${code} ch)
+            set(decoded "${decoded}${CMAKE_MATCH_1}${ch}")
+            set(p "${CMAKE_MATCH_3}")
+        endwhile()
+        set(p "${decoded}${p}")
+    elseif(p MATCHES "^[A-Za-z][A-Za-z0-9+.-]+://" OR p MATCHES "^[^/@]+@[^/:]+:")
+        # scheme:// (two or more letters, so C:/ still passes) or scp-style git@host:path
+        message(FATAL_ERROR
+                "csp_get_project: ${NAME}: :EDITABLE needs a local path or file:// URL, "
+                "got '${input}'")
+    endif()
+
+    set(${result} "${p}" PARENT_SCOPE)
+endfunction()
+
+# TRUE if `dir` is a managed clone nobody has claimed: a plain git clone (.git is a
+# directory, so not a submodule or worktree), no .developing marker, no changes to tracked
+# files.  That is a cache: it can be deleted and recreated.
+function(_dgr_is_disposable_clone dir result)
+    set(${result} FALSE PARENT_SCOPE)
+    if(EXISTS "${dir}/.developing" OR NOT IS_DIRECTORY "${dir}/.git")
+        return()
+    endif()
+    is_git_repo("${dir}" ok)
+    if(NOT ok)
+        return()
+    endif()
+    execute_process(COMMAND git status --porcelain --untracked-files=no
+            WORKING_DIRECTORY "${dir}"
+            OUTPUT_VARIABLE dirty RESULT_VARIABLE rc
+            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(rc EQUAL 0 AND "${dirty}" STREQUAL "")
+        set(${result} TRUE PARENT_SCOPE)
+    endif()
+endfunction()
 
 # _dsl_repo_impl(NAME REPO TAG DOWNLOAD_ONLY_MODE [DIR] CPM_ARGS)
 #
@@ -327,6 +395,33 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
         file(TO_CMAKE_PATH "$ENV{CPM_${NAME}_SOURCE}" CPM_${NAME}_SOURCE)
     endif()
 
+    # CPM's own handling is bypassed for ${NAME}_FETCH, so read the environment form of
+    # the override here, as CPM would
+    if(NOT DEFINED CPM_${NAME}_SOURCE AND DEFINED ENV{CPM_${NAME}_SOURCE})
+        file(TO_CMAKE_PATH "$ENV{CPM_${NAME}_SOURCE}" CPM_${NAME}_SOURCE)
+    endif()
+
+    # NEW: a lock entry with GIT_TAG :EDITABLE means "don't fetch, link to this directory".
+    # (Unlike .developing, which marks a managed clone as hands-off, this is no clone at all.)
+    # An explicit CPM_<NAME>_SOURCE (variable or environment) still wins.
+    if(NOT DEFINED CPM_${NAME}_SOURCE AND NOT "${CPM_DECLARATION_${NAME}}" STREQUAL "")
+        cmake_parse_arguments(_dgr_pre "" "GIT_REPOSITORY;GIT_TAG" "" ${CPM_DECLARATION_${NAME}})
+        if("${_dgr_pre_GIT_TAG}" STREQUAL ":EDITABLE")
+            if("${_dgr_pre_GIT_REPOSITORY}" STREQUAL "")
+                message(FATAL_ERROR
+                        "csp_get_project: ${NAME}: :EDITABLE needs a source path in GIT_REPOSITORY")
+            endif()
+            _dgr_normalize_editable_path("${NAME}" "${_dgr_pre_GIT_REPOSITORY}" _dgr_editable_raw)
+            get_filename_component(_dgr_editable "${_dgr_editable_raw}"
+                    ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+            if(NOT IS_DIRECTORY "${_dgr_editable}")
+                message(FATAL_ERROR
+                        "csp_get_project: ${NAME}: :EDITABLE path ${_dgr_editable} is not a directory")
+            endif()
+            set(CPM_${NAME}_SOURCE "${_dgr_editable}")
+        endif()
+    endif()
+
     # where the real source lives: user override, else the one top-level store
     if(NOT "${CPM_${NAME}_SOURCE}" STREQUAL "")
         set(home "${CPM_${NAME}_SOURCE}")
@@ -343,6 +438,9 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
         set(wanted "${_dgr_DIR}")
     elseif(DEFINED PROJECT_NAME AND DEFINED CSP_${PROJECT_NAME}_REPOS_DIR)
         set(wanted "${CSP_${PROJECT_NAME}_REPOS_DIR}/${NAME}")
+    elseif(overridden)
+        # external source: still give it a place in the in-tree store, as a symlink
+        set(wanted "${store}/${NAME}")
     else()
         set(wanted "${home}")
     endif()
@@ -433,6 +531,11 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
     set(first_registration FALSE)
     if(NOT "${NAME}" IN_LIST CPM_PACKAGES)
         set(first_registration TRUE)
+    endif()
+    # a link left by an override that is gone points at someone's own tree: it must never
+    # be treated as a managed clone, fetched into, or updated
+    if(first_registration AND NOT overridden AND IS_SYMLINK "${home}")
+        file(REMOVE "${home}")
     endif()
 
     if(first_registration)
