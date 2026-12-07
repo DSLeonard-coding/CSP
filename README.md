@@ -1,9 +1,8 @@
 # CSP
-CMake Sub-Projects.  Powered by [CPM](https://github.com/cpm-cmake/cpm.cmake)
+CMake Super-Projects.  Powered by [CPM](https://github.com/cpm-cmake/cpm.cmake)
 D.S. Leonard, 2026, MIT with attribution
 
-Drop-in  "one-liner" git-submodule replacement: An in-tree-wrapper to modern CPM subproject management for C++, providing fixed submodule-like linked source paths, with an added transitive dependency manifest with branch-tracked locking and overrides functionality,  multi-build file locking, mixed 
- DOWNLOAD_ONLY calls. 
+Drop-in  "one-liner" git-submodule replacement: An in-tree-wrapper to modern CPM subproject management for C++, providing fixed submodule-like linked source paths, with an added transitively-swappable-dependency manifest with branch-tracked locking and overrides functionality,  multi-build file locking, mixed  DOWNLOAD_ONLY calls, and instant super-project multi-repo git development (especially with Clion)
 
 **This is ALPHA, anything may change, even the name and URL, and I may force push, but it works for me. Reports are appreciated***  
 
@@ -11,8 +10,9 @@ The original CPM.cmake managed by Lars Melchior, is included with this from: htt
 
 CSP provides the wrapper for submodule drop-in replacement, in-place build, source directory linking, sha-locking for branch tracking, and parallel build compatibility(mutexes).
 
-Uses download-only by default (options may come), so its compatible with your existing submodule build structures. P stands for project, a break from CPM and some "package" 
-naming history is kept (lockfile and CPM options).
+Uses download-only by default (options may come), so its compatible with your existing submodule build structures. P stands for project.  It's a break from CPM naming and some "package" naming history is kept (lockfile and CPM options). 
+
+**S stands for Super, not sub**: because the super-power is having ability to swap all transitive deps out from the Super-Project's manifest file, and because unlike sub-modules and subtrees, a project we add to our own, is not frozen to the sub-dependencies it was committed, with because the Super-Project keeps control!
 
 
 ## Installation:
@@ -206,7 +206,7 @@ The system uses four primary files, but only two should be user edited.   These 
 
 User edited:  
 - **package-sources.cmake** :  Shared (commited) urls, branches, and pins used for shared lock updates.
-- **source-overrides.cmake** : Local (add to .gitignore), unshared overrides for the same for development. Urls can include file:///path/to/repo  
+- **source-overrides.cmake** : Manifest to create local(unshared) overrides for the same for development. Urls can include file:///path/to/repo or file:\//relative/path/to/repo.  The file source-overrides.cmake itself can be shared are there are powerful use cases with [:EDITABLE](#editable-and-non-git-sources)
 
 Auto Generated:  
 - **package-lock.cmake** :  The shared (on git) lock file. This is the law of what dependencies to use when someone checks out a commit. 

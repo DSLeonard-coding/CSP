@@ -58,30 +58,29 @@ nolock: append "# nolock" to a package's GIT_TAG line in package-sources.cmake t
         always fails on ~.  ~ works for local sources only because
         this script expands it in the local locks. CPS could handle ~, but for now it doesn't.
 
-overrides: source-overrides.cmake (beside the lock; keep it out of git) uses the same
-        CPMDeclarePackage format.  Packages are matched by NAME only.  For a package it names,
-        refs are resolved at the override's GIT_REPOSITORY (typically a local clone: an absolute
-        path, ~, or a path relative to the lock file's directory; it is resolved here and written
-        to the overlay as an absolute path, so the wrapper never sees a relative one) and at the
+--overrides:  --overrides-file default: source-overrides.cmake, (beside the lock; keep it out of git).
+        Create it by copying from package-lock.cmake, which uses the same format, and editing by hand.
+        Packages are matched by NAME only. For a package it names,
+        refs are resolved at the override's GIT_REPOSITORY or path (usually local) and at the
         override's GIT_TAG if it has one, so you can lock a local, unpushed branch.
-        Only where the ref is resolved changes: the lock still records the sources entry's
-        real GIT_REPOSITORY, so no local path leaks into it.  The pushed state is not checked
-        here; run `check` before pushing.
+        The shared lock still records the
+        real GIT_REPOSITORY populated from package-sources.cmake, so no local path leaks into the
+        shared lock.  The pushed state is not checked here; run `check` before pushing.
 
-        With --overrides, each sync/update also writes package-lock.local.cmake beside the lock (do not commit):
-        the same pins with each overridden package's GIT_REPOSITORY replaced by the override's,
-        stamped with the lock's sha256 so a stale copy can be recognized.  Point
-        CPMUsePackageLock at it to build against the local clones.  An overridden package's pin
-        here is resolved from the override (its GIT_TAG: a branch to follow, or a SHA to pin) and
-        kept between runs; the shared lock is always resolved from package-sources.cmake as if
+        With --overrides, each sync/update also writes a local lock, package-lock.local.cmake,
+        beside the shared lock (do not commit), containing the overriden
+        GIT_REPOSITORY and resolved SHA, branch, etc. The file is stamped so a stale copy can be recognized.
+        CSP PointsCPMUsePackageLock at the local lock file.
+        An overridden package's local lock is resolved from the local manifest (source-overrides.cmake).
+        The shared lock, even if overridden, is always resolved from package-sources.cmake as if
         there were no overrides, so local state never reaches it unless you pass --share (then
-        both get the override-resolved pin).  A pull that changes the shared lock makes this file
-        stale (the stamp detects it) until the next sync/update --overrides, which keeps your
-        local pins and re-resolves them only when named.  Where the lock
-        has no SHA (nolock in sources) or the override itself says "# nolock", the overlay
-        entry has no SHA either and follows the override's GIT_TAG as written (else the
-        sources ref).  Without --overrides (the default) it is deleted instead, so a build can't
-        silently use a stale one.
+        both get the override-resolved pin).
+        A pull that changes the shared lock makes the local lock file
+        stale (detected by CSP via the stamp) until the next sync/update --override.
+        Each override entry must be explicitly named (via --all or otherwise) to be re-locked.
+        Where the shared lock has no SHA (#nolock in sources) or the override itself says "# nolock",
+        the overlay entry has no SHA either and follows the override's GIT_TAG as written.
+        Without --overrides, the local lock is deleted.
 
 [--overrides] || [--overrides-file=FILE]: apply source-overrides.cmake (or FILE;
         either --overrides for default of source-overrides.cmake, or --overrides=<FILENAME> to
