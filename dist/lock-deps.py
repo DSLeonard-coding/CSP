@@ -10,7 +10,7 @@
 
   lock-deps.py sync   [--build BUILD] [--configure [--source DIR]] [--lock FILE] [--sources FILE] [--overrides] [--overrides-file=FILE] [--share] [--prune]
   lock-deps.py update [--build BUILD] (--all | --all-overrides | NAME ...) [same options]
-  lock-deps.py check  [--lock FILE]
+  lock-deps.py check  [--lock FILE] [--allow-absolute-shared-paths]
 
 sync:   1. add packages from BUILD/cpm-package-lock.cmake that are missing from package-sources.cmake
         2. lock every package that is _then_ in sources but not in the lock
@@ -42,29 +42,45 @@ nolock: append "# nolock" to a package's GIT_TAG line in package-sources.cmake t
         local package-lock.local.cmake (following the override's GIT_TAG, else the sources
         ref).  The shared lock is then pinned from the sources repo and ref, as if that
         override didn't exist: the local build doesn't use the pin, so it has no say in it.
+        Write a space before the "#": "GIT_TAG master#nolock" is read as one tag.
 
-overrides: source-overrides.cmake (beside the lock; keep it out of git) uses the same
-        CPMDeclarePackage format.  Packages are matched by NAME only.  For a package it names,
-        refs are resolved at the override's GIT_REPOSITORY (typically a local clone: absolute
-        or ~ paths only, so this script and the wrapper agree) and at the override's GIT_TAG if
-        it has one, so you can lock a local, unpushed branch.  Only where the ref is resolved
-        changes: the lock still records the sources entry's real GIT_REPOSITORY, so no local path
-        leaks into it.  The pushed state is not checked here; run `check` before pushing.
+:EDITABLE: GIT_TAG :EDITABLE with the directory in GIT_REPOSITORY links that directory instead
+        of fetching (the wrapper does the linking).  Nothing is resolved or pinned, so a
+        "# nolock" on it has no effect (it is warned about).  The directory is a plain path
+        (absolute, ~, or relative) or a file:///absolute/path URL.  Other file: forms
+        (file:rel, file:/abs) are refused because they are not compatible with altnernative use
+        with real branches anyway. Put it in source-overrides.cmake: a relative path is
+        resolved against the lock file's
+        directory (= CMAKE_SOURCE_DIR).
+       `check`  accepts a relative path in the shared lock (noting it if the directory is not
+        found here), fails on an absolute or file:/// path unless --allow-absolute-shared-paths
+        is given (then it warns loudly, for site installations with a fixed layout), and
+        always fails on ~.  ~ works for local sources only because
+        this script expands it in the local locks. CPS could handle ~, but for now it doesn't.
 
-        With --overrides, each sync/update also writes package-lock.local.cmake beside the lock (do not commit):
-        the same pins with each overridden package's GIT_REPOSITORY replaced by the override's,
-        stamped with the lock's sha256 so a stale copy can be recognized.  Point
-        CPMUsePackageLock at it to build against the local clones.  An overridden package's pin
-        here is resolved from the override (its GIT_TAG: a branch to follow, or a SHA to pin) and
-        kept between runs; the shared lock is always resolved from package-sources.cmake as if
+--overrides:  --overrides-file default: source-overrides.cmake, (beside the lock; keep it out of git).
+        Create it by copying from package-lock.cmake, which uses the same format, and editing by hand.
+        Packages are matched by NAME only. For a package it names,
+        refs are resolved at the override's GIT_REPOSITORY or path (usually local) and at the
+        override's GIT_TAG if it has one, so you can lock a local, unpushed branch.
+        The shared lock still records the
+        real GIT_REPOSITORY populated from package-sources.cmake, so no local path leaks into the
+        shared lock.  The pushed state is not checked here; run `check` before pushing.
+
+        With --overrides, each sync/update also writes a local lock, package-lock.local.cmake,
+        beside the shared lock (do not commit), containing the overriden
+        GIT_REPOSITORY and resolved SHA, branch, etc. The file is stamped so a stale copy can be recognized.
+        CSP PointsCPMUsePackageLock at the local lock file.
+        An overridden package's local lock is resolved from the local manifest (source-overrides.cmake).
+        The shared lock, even if overridden, is always resolved from package-sources.cmake as if
         there were no overrides, so local state never reaches it unless you pass --share (then
-        both get the override-resolved pin).  A pull that changes the shared lock makes this file
-        stale (the stamp detects it) until the next sync/update --overrides, which keeps your
-        local pins and re-resolves them only when named.  Where the lock
-        has no SHA (nolock in sources) or the override itself says "# nolock", the overlay
-        entry has no SHA either and follows the override's GIT_TAG as written (else the
-        sources ref).  Without --overrides (the default) it is deleted instead, so a build can't
-        silently use a stale one.
+        both get the override-resolved pin).
+        A pull that changes the shared lock makes the local lock file
+        stale (detected by CSP via the stamp) until the next sync/update --override.
+        Each override entry must be explicitly named (via --all or otherwise) to be re-locked.
+        Where the shared lock has no SHA (#nolock in sources) or the override itself says "# nolock",
+        the overlay entry has no SHA either and follows the override's GIT_TAG as written.
+        Without --overrides, the local lock is deleted.
 
 [--overrides] || [--overrides-file=FILE]: apply source-overrides.cmake (or FILE;
         either --overrides for default of source-overrides.cmake, or --overrides=<FILENAME> to
@@ -80,7 +96,10 @@ check:  clone each locked repo (blobless, bare, temporary) and verify the pinned
         Any branch or tag containing it counts; if the pin isn't on the branch named in
         package-sources.cmake (e.g. a develop SHA on a master target), that is noted and is a failure.
         Overrides are ignored: this is the check against the real remotes.  A nolock entry is
-        only checked for its branch or tag still existing there.
+        only checked for its branch or tag still existing there.  :EDITABLE entries are checked
+        for portability, not against a remote (see :EDITABLE above).
+--allow-absolute-shared-paths: check: accept an absolute :EDITABLE path in the shared lock, with
+        a loud warning, instead of failing.
 
 --configure runs `cmake BUILD` with  CPM_INCLUDE_ALL_IN_PACKAGE_LOCK=ON first so the build dir's
                   cpm-package-lock.cmake is current.  It's not necessary if you already configured.
@@ -168,6 +187,19 @@ def is_sha_pin(block):
     return bool(tag and COMMIT_SHA_RE.match(tag))
 
 
+EDITABLE_TAG = ":EDITABLE"
+
+
+def is_editable(block):
+    """GIT_TAG :EDITABLE: link to the directory in GIT_REPOSITORY, nothing to resolve or pin."""
+    return extract_field(block, "GIT_TAG") == EDITABLE_TAG
+
+
+def is_machine_specific_path(path):
+    """An :EDITABLE path that only works on a machine with that exact layout."""
+    return os.path.isabs(path) or path.startswith("file:")
+
+
 def expand_short_sha(repo_url, short_sha):
     with tempfile.TemporaryDirectory() as temp_dir:
         clone_result = subprocess.run(
@@ -193,13 +225,27 @@ def git_env():
     return dict(os.environ, GIT_TERMINAL_PROMPT="0")
 
 
+PROJECT_DIR = os.getcwd()   # reassigned in main(): the lock file's directory (= CMAKE_SOURCE_DIR)
+
+
 def access_url_for(package_name, url):
-    """An override's repo may be a local path: expand ~ and insist on absolute, so the
-    script and the cmake wrapper can't disagree about what a relative path means."""
+    """Normalize an override's repo to what both git and the cmake wrapper can use as is.
+
+    URLs (scheme://, file:///abs, scp-style host:path) pass through.  Anything else is a
+    path: ~ is expanded and relative paths are resolved against PROJECT_DIR, the directory
+    holding the lock file, which is where the wrapper's CMAKE_SOURCE_DIR must be for the
+    lock files to work at all.  The overlay and every git call therefore see one absolute
+    path.  file: forms other than file:///abs are refused: git reads them as scp-style ssh.
+    """
     url = os.path.expanduser(url)
-    if "://" not in url and "@" not in url and not os.path.isabs(url):
-        sys.exit(f"override for {package_name}: '{url}' must be an absolute path (or ~), or a URL")
-    return url
+    if url.startswith("file:///"):
+        return url
+    if url.startswith("file:"):
+        sys.exit(f"override for {package_name}: '{url}' is not a form git accepts as local; "
+                 f"use a plain path or file:///abs/path")
+    if "://" in url or re.match(r"^([^/@:]+@)?[^/@:]{2,}:", url):
+        return url
+    return os.path.normpath(os.path.join(PROJECT_DIR, url))
 
 
 def resolve_ref(repo_url, git_ref):
@@ -369,6 +415,18 @@ def lock_block(package_name, source_block, previous_lock_block, ignore_patterns,
         )
         return previous_lock_block
 
+    if git_ref == EDITABLE_TAG:  # no SHA to resolve; the wrapper links the path
+        notes = ""
+        if is_nolock(source_block):
+            notes += "; '# nolock' has no effect here"
+        if repo_url.startswith("~"):
+            notes += "; WARNING: the wrapper does not expand ~, use an absolute or relative path"
+        elif is_machine_specific_path(repo_url):
+            notes += ("; WARNING: absolute path in the shared lock, only valid on machines "
+                      "with this layout")
+        print(f"  {package_name}: :EDITABLE in sources, passed through to the lock{notes}")
+        return source_block
+
     access_url, access_ref = repo_url, git_ref  # where the shared pin is resolved
     local_url, local_ref = repo_url, git_ref    # where the local lock fetches from / what it follows
     if override_block:
@@ -488,7 +546,9 @@ def write_overlay(overlay_path, lock_path, override_entries, source_entries, loc
             ref = extract_field(override_entries[name], "GIT_TAG")
             source_block = source_entries.get(name)
             local_ref = ref or (extract_field(source_block, "GIT_TAG") if source_block else None)
-            if name in local_pins:  # pinned locally from the override: the shared lock has its own pin
+            if ref == EDITABLE_TAG:  # link to the override's directory: nothing to pin
+                block = GIT_TAG_RE.sub(lambda match: f"{match.group(1)}{EDITABLE_TAG}", block, count=1)
+            elif name in local_pins:  # pinned locally from the override: the shared lock has its own pin
                 block = GIT_TAG_RE.sub(
                     lambda match: f"{match.group(1)}{local_pins[name]} # {local_ref or 'override'} (override)",
                     block, count=1)
@@ -508,7 +568,7 @@ def write_overlay(overlay_path, lock_path, override_entries, source_entries, loc
     return write_if_changed(overlay_path, "".join(output_lines))
 
 
-def check_lockfile(lock_path, sources_path):
+def check_lockfile(lock_path, sources_path, allow_absolute=False):
     lock_entries = parse_declarations(read_text(lock_path))
     source_entries = parse_declarations(read_text(sources_path))
     if not lock_entries:
@@ -517,6 +577,32 @@ def check_lockfile(lock_path, sources_path):
     for package_name, block in lock_entries.items():
         repo_url = extract_field(block, "GIT_REPOSITORY")
         pinned_sha = extract_field(block, "GIT_TAG")
+
+        # :EDITABLE first: it has no remote to check, only portability.  (Must precede the
+        # nolock branch, which would send the path to git ls-remote.)
+        if repo_url and pinned_sha == EDITABLE_TAG:
+            if is_nolock(block):
+                print(f"  {package_name}: WARNING '# nolock' has no effect on :EDITABLE (nothing is pinned)")
+            if repo_url.startswith("~"):
+                print(f"  {package_name}: :EDITABLE path {repo_url} uses ~, which the wrapper does not "
+                      f"expand; use an absolute or relative path")
+                failures += 1
+            elif is_machine_specific_path(repo_url):
+                if allow_absolute:
+                    print(f"  {package_name}: WARNING :EDITABLE with absolute path {repo_url} in the shared "
+                          f"lock.  It only works on machines with that exact layout (allowed by "
+                          f"--allow-absolute-shared-paths)")
+                else:
+                    print(f"  {package_name}: :EDITABLE with absolute path {repo_url} in the shared lock; "
+                          f"use a path relative to the lock's directory, or pass "
+                          f"--allow-absolute-shared-paths if this is a deliberate site installation")
+                    failures += 1
+            else:
+                target = os.path.normpath(os.path.join(os.path.dirname(lock_path), repo_url))
+                missing = "" if os.path.isdir(target) else " (directory not found here)"
+                print(f"  {package_name}: :EDITABLE, relative path {repo_url} ok{missing}")
+            continue
+
         if repo_url and pinned_sha and is_nolock(block) and not COMMIT_SHA_RE.match(pinned_sha):
             found = subprocess.run(
                 ["git", "ls-remote", repo_url, f"refs/heads/{pinned_sha}", f"refs/tags/{pinned_sha}"],
@@ -577,7 +663,6 @@ def check_lockfile(lock_path, sources_path):
             failures += 1
         else:
             print(f"  {package_name}: {pinned_sha[:12]} ok")
-        failures += not commit_exists
     sys.exit(1 if failures else 0)
 
 
@@ -604,6 +689,9 @@ def main():
     parser.add_argument("--prune", action="store_true", help="drop entries no longer in the CMake project")
     parser.add_argument("--all-overrides", action="store_true",
                         help="update: every package the overrides file names (implies --overrides)")
+    parser.add_argument("--allow-absolute-shared-paths", action="store_true",
+                        help="check: accept an absolute :EDITABLE path in the shared lock (with a "
+                             "loud warning) instead of failing, for site installations with a fixed layout")
     parser.add_argument(
         "--ignore-path",
         action="append",
@@ -624,6 +712,7 @@ def main():
         check_lockfile(
             check_lock_path,
             os.path.abspath(args.sources or os.path.join(os.path.dirname(check_lock_path), "package-sources.cmake")),
+            args.allow_absolute_shared_paths,
         )
     if args.overrides_file:
         args.overrides = True
@@ -643,6 +732,8 @@ def main():
     ignore_patterns = None if args.no_skip_lock_commits else [*DEFAULT_IGNORE_PATHS, *args.ignore_path]
 
     lock_path = os.path.abspath(args.lock)
+    global PROJECT_DIR
+    PROJECT_DIR = os.path.dirname(lock_path)
     sources_path = os.path.abspath(
         args.sources or os.path.join(os.path.dirname(lock_path), "package-sources.cmake")
     )
@@ -698,6 +789,12 @@ def main():
     lock_entries = parse_declarations(read_text(lock_path))
     guard_override_entries = parse_declarations(read_text(overrides_path))  # always: keeps local URLs out of sources
     override_entries = guard_override_entries if apply_overrides else {}
+    for name, block in guard_override_entries.items():
+        if is_editable(block):
+            if not extract_field(block, "GIT_REPOSITORY"):
+                sys.exit(f"override for {name}: :EDITABLE needs the source path in GIT_REPOSITORY")
+            if is_nolock(block):
+                print(f"  {name}: '# nolock' has no effect on an :EDITABLE override")
     previous_local_entries = read_previous_local_entries(overlay_path) if apply_overrides else {}
     local_pins = {}  # {name: sha}: overridden packages' own pins, for the local lock only (unless --share)
 
@@ -758,10 +855,13 @@ def main():
         previous_lock_block = lock_entries.get(package_name)
         in_sources = package_name in source_entries
         nolock = in_sources and is_nolock(source_entries[package_name])
-        unpinned_lock = previous_lock_block is not None and not is_sha_pin(previous_lock_block)
+        editable = in_sources and is_editable(source_entries[package_name])
+        unpinned_lock = (previous_lock_block is not None and not is_sha_pin(previous_lock_block)
+                         and not is_editable(previous_lock_block))
         needs_lock = in_sources and (
                 previous_lock_block is None
                 or nolock  # regenerated every run: cheap, and a newly added marker takes effect
+                or editable  # same: passed through as written
                 or unpinned_lock
                 or package_name in packages_to_refresh
         )
@@ -771,6 +871,11 @@ def main():
         # the status line can describe the local lock.
         shared_override = override_block if (
                 args.share or nolock or (override_block and is_nolock(override_block))) else None
+        if shared_override and is_editable(shared_override):
+            if args.share:
+                print(f"  {package_name}: :EDITABLE override is local only; not shared "
+                      f"(shared lock is pinned from sources)")
+            shared_override = None
         if in_sources and unpinned_lock and not nolock:
             print(f"  {package_name}: lock entry has no SHA but sources has no '# nolock'; pinning it")
         if needs_lock:
@@ -786,7 +891,7 @@ def main():
         # Local lock: an overridden package keeps its own pin, resolved from the override and written
         # only to the overlay.  (With --share the shared block above already is the override's pin.)
         if (in_sources and apply_overrides and not args.share and not nolock and override_block
-                and not is_nolock(override_block)
+                and not is_nolock(override_block) and not is_editable(override_block)
                 and override_differs(package_name, source_entries[package_name], override_block)):
             previous_local = previous_local_entries.get(package_name)
             if previous_local is None or not is_sha_pin(previous_local) or package_name in packages_to_refresh:
