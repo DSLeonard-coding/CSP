@@ -1174,8 +1174,8 @@ def build_parser():
     )
 
     cmds = parser.add_argument_group("command")
-    cmds.add_argument("cmd", choices=["sync", "update", "override", "check"], metavar="COMMAND",
-                      help="sync | update | override | check")
+    cmds.add_argument("cmd", choices=["sync", "update", "override", "develop", "check"], metavar="COMMAND",
+                      help="sync | update | override | develop | check")
     cmds.add_argument("names", nargs="*", metavar="NAME",
                       help="update/override: packages to act on")
 
@@ -1258,6 +1258,9 @@ def build_parser():
     return parser
 def csp():
     args = build_parser().parse_intermixed_args()
+    if args.cmd == "develop":   # develop NAME(or flag)... aslias for: override --editable NAME(or flag)...
+        args.cmd = "override"
+        args.editable = not args.remove   # develop --remove NAME... == override --remove NAME...
     if args.cmd == "check":
         check_lock_path = os.path.abspath(args.lock)
         check_lockfile(
