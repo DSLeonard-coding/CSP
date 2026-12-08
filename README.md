@@ -36,7 +36,7 @@ Then just load a dependency project, Ex, other userful .cmake files included in 
 ```
 csp_get_project( DSLeonard-cmake_SRC https://github.com/DSLeonard-coding/DSLeonard-cmake master)
 ```
-and you get the directory in <NAME>_SOURCE_DIR to use as needed. For example:
+and you get the directory in \<NAME>_SOURCE_DIR to use as needed. For example:
 ```
 if(TARGET "DSLeonard-cmake")
   add_subdirectory(${DSLeonard-cmake_SRC_SOURCE_DIR}) 
@@ -129,10 +129,10 @@ For what it's worth, CPM is relatively new, around 2019, based on cmake FetchCon
 - One line configuration per repo. 
 - Supports in-tree build/devel workflow.
 - Optional explicit destination paths allow drop-in replacement for git submodules without changing any directory structure.  **Ie all your symlinks or script references to the source still work!!** (only exceptions are rare commands that can't follow symlinks).
-- **Super Power: `csp develop <project specifiers>` auto clones editable overrides on first use.**
+- **Super Power: `csp develop \<project specifiers>` auto clones editable overrides on first use.**
 - Sources are only downloaded once, to top-level deps/\<NAME> by default (or ${CSP_REPOS_DIR} if defined), duplicates are symlinked.
 - Along with accompanying scripts, provides follow-branches, relock-commits-to-sha, workflow for transitive/duplicate deps. (IE commits lock dependencies to specific git sha's, but between commits you can auto-update those shas along the branch: inspired by uv lockfiles but also by `git submodules update --remote --recursive`)
-- Set "GIT_TAG" to :EDITABLE for local file (not git-fetch) sources. (CPM does also support editable overrides through -DCPM_<NAME>_SOURCE=path.)
+- Set "GIT_TAG" to :EDITABLE for local file (not git-fetch) sources. (CPM does also support editable overrides through -DCPM_\<NAME>_SOURCE=path.)
 - Auto-handles/creates .gitignore entries of dependency directories.
 - Supports Multi-build environments like Clion, with single download (arranges mutex to control concurrent access to CPMAddPackage to avoid git conflicts).
 - Allows mixed use of DOWNLOAD_ONLY CPM option for the same NAME.
@@ -221,7 +221,7 @@ The difference is that sync will not touch existing locks, and update always upd
 
 After running either, you can edit your sources in package-sources.cmake to determine behavior of future lock updates.
 
-This uses a throw-away cmake build directory by default for convenience.  If you need your real cached build because options impact what dependencies get pulled in, then you can specify it with --build <build_dir>, and you can explicitly specify --configure to run a configure on it before resyncing.   The throw-away build does this by default the first time. 
+This uses a throw-away cmake build directory by default for convenience.  If you need your real cached build because options impact what dependencies get pulled in, then you can specify it with --build \<build_dir>, and you can explicitly specify --configure to run a configure on it before resyncing.   The throw-away build does this by default the first time. 
 
 ### package-sources.cmake: Repos, branch-following, pinning and more.
 
@@ -244,13 +244,13 @@ Alternatively specify desired project names, space separated.
 
 Or create url/branch overrides for individual projects:
 ```console
-csp override --url <NAME> <URL>#branch
+csp override --url \NAME> <URL>#branch
 ```
 Where url can be git, https, file:/// or "some/relative/path"
 
 And you can remove one with:
 ```console
-csp override --remove <package-spec>
+csp override --remove \<package-spec>
 ```
 
 Then relock to the latest tips with:
@@ -309,18 +309,18 @@ in either your  `source-overrides.cmake` or `package-sources.cmake` (usually les
 
 :EDITABLE propogates to the local lockfile but --share does not send it to the shared lock file.  You will get the resolved shared lock there still. Explicit :EDITABLE does work from package-sources.cmake (shared manifest), with relative paths.  It fails `csp check` with absolute paths unless --allow-absolute-shared-paths is specified. 
 
-You can also add a branch to use to initial clone the editable with `:EDITABLE:INIT_BRANCH=<BRANCH>`
+You can also add a branch to use to initial clone the editable with `:EDITABLE:INIT_BRANCH=\<BRANCH>`
 Finally you can add editable entries using the cli, as shown above:
 
 ### Easy editable mode with `csp develop`
 ```console
-csp override --editable <package-spec> --init-branch=<BRANCH>
+csp override --editable \<package-spec> --init-branch=\<BRANCH>
 ```
 The --init-branch is optional if a branch can be found from the manifests.  
 
 override --editable can be aliased with just `develop` as in
 ```console
-csp develop <package-spec>
+csp develop \<package-spec>
 ```
 making
 ```console
@@ -332,7 +332,7 @@ csp develop --remove NAME
 ```
 removes an editable from the manifest (not its clone).
 
-Clones go in csp_dev/<NAME> where csp_dev is beside the lock file (project root).  
+Clones go in csp_dev/\<NAME> where csp_dev is beside the lock file (project root).  
 
 
 ## Different calls, same repo:
