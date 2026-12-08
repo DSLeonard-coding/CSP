@@ -1182,7 +1182,7 @@ def build_parser():
     files = parser.add_argument_group("files")
     files.add_argument("--lock", default="package-lock.cmake", metavar="FILE",
                        help="shared lock file; may include a path (default: %(default)s)")
-    files.add_argument("--sources", metavar="FILE",
+    files.add_argument("--sources-file", metavar="FILE",
                        help="default: package-sources.cmake beside the lock")
     files.add_argument("--overrides-file", default=None, metavar="FILE",
                        help="apply local overrides from FILE, beside the lock "
@@ -1265,7 +1265,7 @@ def csp():
         check_lock_path = os.path.abspath(args.lock)
         check_lockfile(
             check_lock_path,
-            os.path.abspath(args.sources or os.path.join(os.path.dirname(check_lock_path), "package-sources.cmake")),
+            os.path.abspath(args.sources_file or os.path.join(os.path.dirname(check_lock_path), "package-sources.cmake")),
             args.allow_absolute_shared_paths,
         )
     if args.cmd != "override":
@@ -1320,7 +1320,7 @@ def csp():
     global PROJECT_DIR
     PROJECT_DIR = os.path.dirname(lock_path)
     sources_path = os.path.abspath(
-        args.sources or os.path.join(os.path.dirname(lock_path), "package-sources.cmake")
+        args.sources_file or os.path.join(os.path.dirname(lock_path), "package-sources.cmake")
     )
     apply_overrides = args.overrides or args.all_overrides or args.cmd == "override"
     if args.overrides_file:
