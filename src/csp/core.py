@@ -21,7 +21,7 @@ __export_all__ = True
 
   csp sync   [--build BUILD] [--configure [--source DIR]] [--lock FILE] [--sources FILE] [--overrides] [--overrides-file=FILE] [--share] [--prune] [--no-initialize]
   csp update [--build BUILD] (--all | --all-overrides | NAME ...) [same options]
-  csp override (--branches REF | --url NAME URL[#REF] ... | --remove) [targets] [--local] [--sources-root DIR] [--no-initialize] [--no-lock] [--create-branch] [same options]
+  csp override (--editable | --branches REF | --url NAME URL[#REF] ... | --remove) [targets] [--init-branch BRANCH] [--local] [--sources-root DIR] [--no-initialize] [--no-lock] [--create-branch] [same options]
   csp check  [--lock FILE] [--allow-absolute-shared-paths]
 
 sync:   1. add packages from BUILD/cpm-package-lock.cmake that are missing from package-sources.cmake
@@ -87,6 +87,15 @@ override: creates and edits entries in the overrides file (source-overrides.cmak
             entry modified in place (comments survive).  One that doesn't gets a new entry
             copied from package-sources.cmake (else the lock).  --all-overrides only modifies;
             --all prints how many entries it creates and how many it modifies.
+        --editable  NAME... | --all | --all-overrides
+            Link each target to a local clone (GIT_TAG :EDITABLE).  Shorthand for
+            --branches :EDITABLE; with --init-branch, for --branches :EDITABLE:INIT_BRANCH=BRANCH.
+            The raw --branches forms still work.
+        --init-branch BRANCH   (with --editable, --branches or --url)
+            Branch to clone on when an empty local directory is initialized and the manifests
+            name no branch for it: a SHA or tag ref, or an :EDITABLE entry with no INIT_BRANCH
+            (this then takes precedence over the sources branch).  A branch ref always wins.
+            With --editable it is stored in the entry as :EDITABLE:INIT_BRANCH=BRANCH.
         --url NAME URL[#REF]   (repeatable, one package each; no --all)
             Point NAME's override at URL, optionally at REF ('#' separates them, as in pip,
             since branches contain '/' and '@' appears in scp-style URLs).
@@ -1206,6 +1215,12 @@ def build_parser():
     editing.add_argument("--branches", metavar="REF",
                          help="set each target's GIT_TAG to REF (branch, tag, :EDITABLE, "
                               ":EDITABLE:INIT_BRANCH=x), creating missing entries")
+    editing.add_argument("--editable", action="store_true",
+                         help="link each target to a local clone (same as --branches :EDITABLE)")
+    editing.add_argument("--init-branch", metavar="BRANCH",
+                         help="branch to clone on when an empty local directory is initialized and the "
+                              "ref names none (a SHA or tag; for --editable, instead of the sources "
+                              "branch).  With --editable it is stored as :EDITABLE:INIT_BRANCH=BRANCH")
     editing.add_argument("--url", nargs=2, action="append", default=[], metavar=("NAME", "URL[#REF]"),
                          help="point NAME's override at URL, optionally at REF after '#'; repeatable, "
                               "one package each. URL#:EDITABLE clones URL into the chosen location")
@@ -1253,12 +1268,19 @@ def csp():
     if args.cmd != "override":
         for flag, value in (("--branches", args.branches), ("--url", args.url), ("--remove", args.remove),
                             ("--local", args.local), ("--sources-root", args.sources_root),
-                            ("--no-lock", args.no_lock), ("--create-branch", args.create_branch)):
+                            ("--no-lock", args.no_lock), ("--create-branch", args.create_branch),
+                            ("--editable", args.editable), ("--init-branch", args.init_branch)):
             if value:
                 sys.exit(f"{flag} is only valid with the 'override' command")
     else:
+        if args.init_branch and args.remove:
+            sys.exit("--init-branch doesn't apply to --remove")
+        if args.editable:
+            if args.branches:
+                sys.exit("--editable already sets the ref; don't combine it with --branches")
+            args.branches = EDITABLE_TAG + (f":INIT_BRANCH={args.init_branch}" if args.init_branch else "")
         if sum(bool(mode) for mode in (args.branches, args.url, args.remove)) != 1:
-            sys.exit("override needs exactly one of --branches, --url, --remove")
+            sys.exit("override needs exactly one of --editable, --branches, --url, --remove")
         if args.local and not args.branches:
             sys.exit("--local requires --branches")
         if (args.no_lock or args.create_branch) and args.remove:
