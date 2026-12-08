@@ -1192,7 +1192,7 @@ def build_parser():
     build.add_argument("--build", metavar="DIR", help="CMake build dir (sync/update/override)")
     build.add_argument("--configure", action="store_true", help="run cmake on the build dir first")
     build.add_argument("--project-dir", metavar="DIR",
-                       help="source dir, used only when --configure has to create the build dir "
+                       help="project source top directory, used only when --configure has to create the build dir "
                             "(default: the lock file's directory)")
 
     select = parser.add_argument_group("what to lock (sync / update)")
