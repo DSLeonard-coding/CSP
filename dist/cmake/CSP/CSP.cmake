@@ -406,7 +406,7 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
     # An explicit CPM_<NAME>_SOURCE (variable or environment) still wins.
     if(NOT DEFINED CPM_${NAME}_SOURCE AND NOT "${CPM_DECLARATION_${NAME}}" STREQUAL "")
         cmake_parse_arguments(_dgr_pre "" "GIT_REPOSITORY;GIT_TAG" "" ${CPM_DECLARATION_${NAME}})
-        if("${_dgr_pre_GIT_TAG}" STREQUAL ":EDITABLE")
+        if("${_dgr_pre_GIT_TAG}" MATCHES "^:EDITABLE(:|$)")
             if("${_dgr_pre_GIT_REPOSITORY}" STREQUAL "")
                 message(FATAL_ERROR
                         "csp_get_project: ${NAME}: :EDITABLE needs a source path in GIT_REPOSITORY")

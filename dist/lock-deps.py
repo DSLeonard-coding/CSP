@@ -52,6 +52,12 @@ nolock: append "# nolock" to a package's GIT_TAG line in package-sources.cmake t
         with real branches anyway. Put it in source-overrides.cmake: a relative path is
         resolved against the lock file's
         directory (= CMAKE_SOURCE_DIR).
+        The tag may carry parameters: GIT_TAG :EDITABLE:INIT_BRANCH=<branch>.  (':' can't occur
+        in a git ref, so the prefix is unambiguous; split on the first '=' only.)  With
+        --overrides, if the directory is missing or empty, this script clones the URL from
+        package-sources.cmake into it, on INIT_BRANCH if given, else on the sources ref when
+        that is a branch, else the remote's default branch.  A directory with anything in it
+        is never touched.  The wrapper only needs to know the entry is :EDITABLE.
        `check`  accepts a relative path in the shared lock (noting it if the directory is not
         found here), fails on an absolute or file:/// path unless --allow-absolute-shared-paths
         is given (then it warns loudly, for site installations with a fixed layout), and
@@ -120,6 +126,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote, urlparse
 
 DEFAULT_BUILD_DIR = ".csp_build"
 
@@ -190,14 +197,38 @@ def is_sha_pin(block):
 EDITABLE_TAG = ":EDITABLE"
 
 
+def is_editable_tag(tag):
+    """':EDITABLE' or ':EDITABLE:K=V...'.  ':' can't occur in a git ref, so the prefix is unambiguous."""
+    return bool(tag) and (tag == EDITABLE_TAG or tag.startswith(EDITABLE_TAG + ":"))
+
+
+def editable_params(tag):
+    """':EDITABLE:K=V:K2=V2' -> {'K': 'V', ...}.  Branches can't contain ':'; split on the first '='."""
+    params = {}
+    for part in tag.split(":")[2:]:
+        key, _, value = part.partition("=")
+        params[key] = value
+    return params
+
+
 def is_editable(block):
-    """GIT_TAG :EDITABLE: link to the directory in GIT_REPOSITORY, nothing to resolve or pin."""
-    return extract_field(block, "GIT_TAG") == EDITABLE_TAG
+    """GIT_TAG :EDITABLE[:params]: link to the directory in GIT_REPOSITORY, nothing to resolve or pin."""
+    return is_editable_tag(extract_field(block, "GIT_TAG"))
 
 
 def is_machine_specific_path(path):
     """An :EDITABLE path that only works on a machine with that exact layout."""
     return os.path.isabs(path) or path.startswith("file:")
+
+
+def local_dir(url):
+    """Directory an :EDITABLE GIT_REPOSITORY names, or None if it is a remote URL."""
+    if url.startswith("file:///"):
+        path = unquote(urlparse(url).path)
+        return path[1:] if re.match(r"^/[A-Za-z]:/", path) else path
+    if "://" in url or re.match(r"^([^/@:]+@)?[^/@:]{2,}:", url):
+        return None
+    return url
 
 
 def expand_short_sha(repo_url, short_sha):
@@ -287,6 +318,42 @@ def resolve_ref(repo_url, git_ref):
         return expand_short_sha(repo_url, git_ref.lower()), "sha"
 
     sys.exit(f"cannot resolve '{git_ref}' in {repo_url}")
+
+
+def init_editable_clone(package_name, override_block, source_block):
+    """Clone the sources URL into an :EDITABLE override's directory, only if it is missing or empty."""
+    repo = extract_field(override_block, "GIT_REPOSITORY")
+    target = local_dir(access_url_for(package_name, repo)) if repo else None
+    if not target:
+        print(f"  {package_name}: :EDITABLE override is not a local directory, not initializing")
+        return
+    if os.path.exists(target) and not os.path.isdir(target):
+        sys.exit(f"{package_name}: :EDITABLE target {target} exists and is not a directory")
+    if os.path.isdir(target) and os.listdir(target):
+        return  # the user's tree: never touched
+
+    url = extract_field(source_block, "GIT_REPOSITORY") if source_block else None
+    if not url or is_editable(source_block):
+        print(f"  {package_name}: {target} is empty but package-sources.cmake has no URL to clone from")
+        return
+
+    params = editable_params(extract_field(override_block, "GIT_TAG"))
+    for key in params:
+        if key != "INIT_BRANCH":
+            print(f"  {package_name}: unknown :EDITABLE parameter '{key}' ignored")
+    branch = params.get("INIT_BRANCH")
+    if not branch:  # seed from the sources ref, only if it is a branch (tags/SHAs would detach HEAD)
+        ref = extract_field(source_block, "GIT_TAG")
+        if ref and resolve_ref(url, ref)[1] == "branch":
+            branch = ref
+        else:
+            print(f"  {package_name}: sources ref {ref} is not a branch; cloning the remote's default branch")
+
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    cmd = ["git", "clone", *(["-b", branch] if branch else []), url, target]
+    print(f"  {package_name}: initializing {target} ({branch or 'default branch'}) from {url}")
+    if subprocess.run(cmd, env=git_env()).returncode != 0:
+        sys.exit(f"{package_name}: git clone failed")
 
 
 def pin_is_reachable(package_name, repo_url, sha):
@@ -415,7 +482,7 @@ def lock_block(package_name, source_block, previous_lock_block, ignore_patterns,
         )
         return previous_lock_block
 
-    if git_ref == EDITABLE_TAG:  # no SHA to resolve; the wrapper links the path
+    if is_editable_tag(git_ref):  # no SHA to resolve; the wrapper links the path
         notes = ""
         if is_nolock(source_block):
             notes += "; '# nolock' has no effect here"
@@ -546,8 +613,8 @@ def write_overlay(overlay_path, lock_path, override_entries, source_entries, loc
             ref = extract_field(override_entries[name], "GIT_TAG")
             source_block = source_entries.get(name)
             local_ref = ref or (extract_field(source_block, "GIT_TAG") if source_block else None)
-            if ref == EDITABLE_TAG:  # link to the override's directory: nothing to pin
-                block = GIT_TAG_RE.sub(lambda match: f"{match.group(1)}{EDITABLE_TAG}", block, count=1)
+            if is_editable_tag(ref):  # link to the override's directory: nothing to pin; full tag passes through
+                block = GIT_TAG_RE.sub(lambda match: f"{match.group(1)}{ref}", block, count=1)
             elif name in local_pins:  # pinned locally from the override: the shared lock has its own pin
                 block = GIT_TAG_RE.sub(
                     lambda match: f"{match.group(1)}{local_pins[name]} # {local_ref or 'override'} (override)",
@@ -580,7 +647,7 @@ def check_lockfile(lock_path, sources_path, allow_absolute=False):
 
         # :EDITABLE first: it has no remote to check, only portability.  (Must precede the
         # nolock branch, which would send the path to git ls-remote.)
-        if repo_url and pinned_sha == EDITABLE_TAG:
+        if repo_url and is_editable_tag(pinned_sha):
             if is_nolock(block):
                 print(f"  {package_name}: WARNING '# nolock' has no effect on :EDITABLE (nothing is pinned)")
             if repo_url.startswith("~"):
@@ -819,6 +886,12 @@ def main():
             sources_text = (sources_text or SOURCES_HEADER).rstrip("\n") + f"\n\n# {package_name}\n{block}\n"
             print(f"  {package_name}: added to sources ({extract_field(block, 'GIT_TAG')})")
         source_entries[package_name] = block
+
+    # initialize :EDITABLE override directories that are missing or empty (only with --overrides:
+    # override_entries is empty otherwise).  After the merge above, so source_entries is complete.
+    for name, block in override_entries.items():
+        if is_editable(block) and extract_field(block, "GIT_REPOSITORY"):
+            init_editable_clone(name, block, source_entries.get(name))
 
     # prune packages that left the CMake project
     all_known_packages = list(dict.fromkeys([*source_entries, *lock_entries]))
