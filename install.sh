@@ -83,3 +83,7 @@ EOF
 if [ "$added" -gt 0 ]; then
     echo "added $added entries to $IGNORE_DST" >&2
 fi
+uv tool install "git+https://github.com/DSLeonard-coding/csp.git"
+echo "CSP package manager installed via uv (uv tool uninstall csp to remove).  Use csp -h for help"
+echo "   You will use the csp cli tool to lock your project's dependencies before committing."
+

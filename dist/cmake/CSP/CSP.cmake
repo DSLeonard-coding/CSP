@@ -44,7 +44,7 @@ if(EXISTS "${_dgr_local_lock}" AND EXISTS "${CPM_LOCK_FILE}")
         message(STATUS "csp_get_project: using ${_dgr_local_lock} (local overrides)")
     else()
         message(WARNING "csp_get_project: ${_dgr_local_lock} is stale (the lock changed); "
-                "using the committed lock.  Run lock-deps.py sync --overrides to refresh it.")
+                "using the committed lock.  Run csp sync --overrides to refresh it.")
     endif()
 endif()
 CPMUsePackageLock("${_dgr_lock}")

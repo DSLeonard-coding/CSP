@@ -195,7 +195,7 @@ That comes to the other ways to override.  You can directly set CPM_<Name>_SOURC
 
 ## Branch, tracking, lock-updating, and local overrides.
 
-CSP comes with a very flexible value-added lock file handling system for updating locks along branches and/or applying local overrides.  Most of this is provided by lock-deps.py although support for the overrides is needed in the wrapper, for two reasons: 1)  CPM can only read one lock file, and needs to be told which one when overrides are active. 2) Switching overrides on and off can switch repo sources, and FetchContent and CPM  don't modify the origin in the already cached repo, so the wrapper has to. The alternative for 1) is we'd have to temporarily modify the shared lock file with local overrides, which would result in unintentional lock commits.
+CSP comes with a very flexible value-added lock file handling system for updating locks along branches and/or applying local overrides.  Most of this is provided by csp although support for the overrides is needed in the wrapper, for two reasons: 1)  CPM can only read one lock file, and needs to be told which one when overrides are active. 2) Switching overrides on and off can switch repo sources, and FetchContent and CPM  don't modify the origin in the already cached repo, so the wrapper has to. The alternative for 1) is we'd have to temporarily modify the shared lock file with local overrides, which would result in unintentional lock commits.
 
 The system uses four primary files, but only two should be user edited.   These are:
 
@@ -215,12 +215,12 @@ The shared lock file gets a checksum stamp and the CSP wrapper validates it.  If
 
 Normal usage is, do this: 
 ```
-lock-deps.py sync 
+csp sync 
 ```
 to add any new subproject to your package-sources.cmake, and make an initial pin in the lock.  
 For the first time run this is not different from:
 ```
-lock-deps.py update --all
+csp update --all
 ```
 The difference is that sync will not touch existing locks, and update always updates locks of branch-ref sources to the tip of the branch, with the exception that if the tip only differs (diffs) by lockfiles, it does not update.  Instead of `--all` you can specify a list of subproject names to update.
 
@@ -243,7 +243,7 @@ You can develop with local overrides by creating a source-overrides.cmake.  You 
 
 Then lock it with:
 ```
-lock-deps.py update --all --overrides 
+csp update --all --overrides 
 ```
 
 This will create the local lock file and CSP will automatically detect and use it, unless the shared lock file gets changed by something else, like a checkout.  Then it reverts back to the shared locks until you `update --overrides` again.  If new subprojects are added to the project, you can copy in overrides by hand 
@@ -263,7 +263,7 @@ You can override any or all of the following:
 
 Simply adding the --share option:
 ```
-lock-deps.py update --all --share --overrides  
+csp update --all --share --overrides  
 ```
 will write the override-driven locks to both the local and shared lock files.  The idea here is that you are planning to merge the dependency's branch back into master and push it anyway, so once you merge and push, the locks will already be reachable and valid locks from the shared target branch.  So this workflow allows you to preemptively lock before pushing the dependencies.  The normal update without --overrides, will only lock from shas that are presently available on the remote repo.  A run without --overrides deletes package-lock.local.cmake, so persisted local pins are lost.
 
@@ -271,7 +271,7 @@ A related workflow would be to switch your source-overrides to master, but still
 
 There is also a convenience flag to specify all overridden subprojects for update:
 ```
-lock-deps.py update --all-overrides   
+csp update --all-overrides   
 ```
 `--all-overrides` implies --overrides but says to update the overridden subprojects.  It works with or without `--share`.
 
@@ -303,3 +303,9 @@ in either your  `source-overrides.cmake` or `package-sources.cmake` (usually les
 CPM cannot mix DOWNLOAD_ONLY YES calls with normal (implicit add_subdirectory) calls to the same repo NAME.  CSP can. It wraps the calls through different subproject names internally but translates locking/directories and variables to the user.
 
 The first call (and locks or overrides) will determine the download URL and tag.  The first csp_add_project call will set the options.
+
+---
+This project was made and launched using the [dsleonard-pylauch](https://github.com/DSLeonard-coding/dsleonard-pylaunch.git) cookie cutter.  To launch your own just do:
+```bash
+uvx cookiecutter https://github.com/DSLeonard-coding/dsleonard-pylaunch.git
+```

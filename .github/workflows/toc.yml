@@ -1,0 +1,20 @@
+name: DSL TOC Action
+
+on:
+  push:
+    branches:
+      - wiki
+
+jobs:
+  doDOCTOC:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: "Call DOCTOC_action"
+        uses: DougLeonard/DOCTOC_action@v1.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
