@@ -85,28 +85,23 @@ include("${DSL_CMAKE_PATH}/cern/Geant4_Target.cmake")
 
 
 <!-- START doctoc generated TOC please keep comment here to allow auto update -->
-
-**Table of Contents**  *generated with [DocToc](https://github.com/ktechhub/doctoc)*
-
+<!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
 <!---toc start-->
 
-* [Installation:](#installation)
-* [Usage](#usage)
-* [Motivation and Overview](#motivation-and-overview)
-* [Core CPM features inherited:](#core-cpm-features-inherited)
-* [CSP features](#csp-features)
-* [Explicit path parameter and migrating from submodules.](#explicit-path-parameter-and-migrating-from-submodules)
-* [Explicit source directories](#explicit-source-directories)
-* [Optional Variables and passthrough arguments to CPM/FetchContent/ExternalProject_Add() and add_subdirectory()](#optional-variables-and-passthrough-arguments-to-cpmfetchcontentexternalproject_add-and-add_subdirectory)
-* [In-tree Developing overrides](#in-tree-developing-overrides)
-* [Branch, tracking, lock-updating, and local overrides.](#branch-tracking-lock-updating-and-local-overrides)
-  * [Quick Use](#quick-use)
-  * [package-sources.cmake: Repos, branch-following, pinning and more.](#package-sourcescmake-repos-branch-following-pinning-and-more)
-  * [Overrides](#overrides-)
-  * [nolock and circular deps](#nolock-and-circular-deps)
-* [Different calls, same repo:](#different-calls-same-repo)
-
-<!---toc end-->
+- [Motivation and Overview](#motivation-and-overview)
+- [Core CPM features inherited:](#core-cpm-features-inherited)
+- [CSP features](#csp-features)
+- [Explicit path parameter and migrating from submodules.](#explicit-path-parameter-and-migrating-from-submodules)
+- [Explicit source directories](#explicit-source-directories)
+- [Optional Variables and passthrough arguments to CPM/FetchContent/ExternalProject_Add() and add_subdirectory()](#optional-variables-and-passthrough-arguments-to-cpmfetchcontentexternalproject_add-and-add_subdirectory)
+- [In-tree Developing overrides](#in-tree-developing-overrides)
+- [Branch, tracking, lock-updating, and local overrides.](#branch-tracking-lock-updating-and-local-overrides)
+  - [Quick Use](#quick-use)
+  - [package-sources.cmake: Repos, branch-following, pinning and more.](#package-sourcescmake-repos-branch-following-pinning-and-more)
+  - [Overrides](#overrides)
+  - [#nolock and circular deps](#nolock-and-circular-deps)
+  - [Editable and Non-git Sources](#editable-and-non-git-sources)
+- [Different calls, same repo:](#different-calls-same-repo)
 
 <!-- END doctoc generated TOC please keep comment here to allow auto update -->
 <!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
