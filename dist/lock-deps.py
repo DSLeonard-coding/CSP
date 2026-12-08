@@ -10,7 +10,7 @@
 
   lock-deps.py sync   [--build BUILD] [--configure [--source DIR]] [--lock FILE] [--sources FILE] [--overrides] [--overrides-file=FILE] [--share] [--prune] [--no-initialize]
   lock-deps.py update [--build BUILD] (--all | --all-overrides | NAME ...) [same options]
-  lock-deps.py override (--branches REF | --url NAME URL[#REF] ... | --remove) [targets] [--local] [--sources-root DIR] [--no-initialize] [same options]
+  lock-deps.py override (--branches REF | --url NAME URL[#REF] ... | --remove) [targets] [--local] [--sources-root DIR] [--no-initialize] [--no-lock] [same options]
   lock-deps.py check  [--lock FILE] [--allow-absolute-shared-paths]
 
 sync:   1. add packages from BUILD/cpm-package-lock.cmake that are missing from package-sources.cmake
@@ -95,6 +95,9 @@ override: creates and edits entries in the overrides file (source-overrides.cmak
         always the package-sources.cmake URL, never an existing override's URL, so the result
         doesn't depend on who ran it before; name a different origin with --url NAME URL#REF.
         --local   keep a branch override in a local clone (with --branches).
+        --no-lock   (--branches or --url) write '# nolock' on the entry's GIT_TAG, so the local lock
+            follows the ref instead of pinning a SHA.  Not written on :EDITABLE (no effect there).
+            An existing marker is never removed by a later run without it.
         --sources-root DIR   parent directory for clones (with --branches or --url).
         Every local-path override touched goes through the initialize step: an empty or
         missing directory is cloned (on REF, INIT_BRANCH, or the sources branch), a populated
@@ -772,6 +775,15 @@ def set_field(block, key, value, keep_comment=True):
     return block[:index + 1] + f"    {key} {value}\n" + block[index + 1:]
 
 
+def add_nolock(block):
+    """Mark the GIT_TAG line '# nolock' (appending to an existing comment); no-op if already marked."""
+    if is_nolock(block):
+        return block
+    return GIT_TAG_RE.sub(
+        lambda m: m.group(1) + m.group(2) + (m.group(3) + " nolock" if m.group(3) else "  # nolock"),
+        block, count=1)
+
+
 def path_for_entry(path):
     """Written relative to the lock's directory when under it (that is what the wrapper resolves
     against); otherwise absolute."""
@@ -866,6 +878,14 @@ def apply_override_edits(args, overrides_path, source_entries, lock_entries, ini
         entries[name] = block
         edited[name] = clone_url
 
+    def mark_nolock(name, block):
+        if not args.no_lock:
+            return block
+        if is_editable(block):
+            print(f"  {name}: --no-lock has no effect on :EDITABLE, not written")
+            return block
+        return add_nolock(block)
+
     def note_dropped_url(name, new_repo):
         old_repo = extract_field(entries.get(name, ""), "GIT_REPOSITORY") if name in entries else None
         if old_repo and old_repo != new_repo and local_dir(access_url_for(name, old_repo)) is None:
@@ -923,7 +943,7 @@ def apply_override_edits(args, overrides_path, source_entries, lock_entries, ini
             block = existing or source
             if new_repo:
                 block = set_field(block, "GIT_REPOSITORY", new_repo)
-            block = set_field(block, "GIT_TAG", branch, keep_comment=existing is not None)
+            block = mark_nolock(name, set_field(block, "GIT_TAG", branch, keep_comment=existing is not None))
             print(f"  {name}: override {'created' if existing is None else 'updated'}: "
                   f"{new_repo or extract_field(block, 'GIT_REPOSITORY')} @ {branch}")
             commit(name, block, clone_url)
@@ -960,6 +980,7 @@ def apply_override_edits(args, overrides_path, source_entries, lock_entries, ini
             if tag or existing is None:
                 block = set_field(block, "GIT_TAG", tag or extract_field(block, "GIT_TAG"),
                                   keep_comment=existing is not None)
+            block = mark_nolock(name, block)
             print(f"  {name}: override {'created' if existing is None else 'updated'}: "
                   f"{new_repo} @ {extract_field(block, 'GIT_TAG')}")
             commit(name, block, clone_url)
@@ -1109,6 +1130,8 @@ def main():
                         help="override --branches: keep the branch override in a local clone")
     parser.add_argument("--sources-root", metavar="DIR",
                         help="override: parent directory for local clones (default: csp_dev beside the lock)")
+    parser.add_argument("--no-lock", action="store_true",
+                        help="override --branches/--url: mark the entry '# nolock' (local lock follows the ref)")
     parser.add_argument("--no-initialize", action="store_true",
                         help="never clone into a missing or empty override directory: create it and warn")
     parser.add_argument(
@@ -1135,7 +1158,8 @@ def main():
         )
     if args.cmd != "override":
         for flag, value in (("--branches", args.branches), ("--url", args.url), ("--remove", args.remove),
-                            ("--local", args.local), ("--sources-root", args.sources_root)):
+                            ("--local", args.local), ("--sources-root", args.sources_root),
+                            ("--no-lock", args.no_lock)):
             if value:
                 sys.exit(f"{flag} is only valid with the 'override' command")
     else:
@@ -1143,6 +1167,8 @@ def main():
             sys.exit("override needs exactly one of --branches, --url, --remove")
         if args.local and not args.branches:
             sys.exit("--local requires --branches")
+        if args.no_lock and args.remove:
+            sys.exit("--no-lock doesn't apply to --remove")
         if args.sources_root and args.remove:
             sys.exit("--sources-root doesn't apply to --remove")
         if args.url and (args.names or args.all or args.all_overrides):
