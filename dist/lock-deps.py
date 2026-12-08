@@ -8,8 +8,9 @@
 # Use branch names for tags in package-sources.cmake; package-lock.cmake pins them to SHAs.
 """Maintain package-sources.cmake (loose refs) and package-lock.cmake (SHAs) for CPM.
 
-  lock-deps.py sync   [--build BUILD] [--configure [--source DIR]] [--lock FILE] [--sources FILE] [--overrides] [--overrides-file=FILE] [--share] [--prune]
+  lock-deps.py sync   [--build BUILD] [--configure [--source DIR]] [--lock FILE] [--sources FILE] [--overrides] [--overrides-file=FILE] [--share] [--prune] [--no-initialize]
   lock-deps.py update [--build BUILD] (--all | --all-overrides | NAME ...) [same options]
+  lock-deps.py override (--branches REF | --url NAME URL[#REF] ... | --remove) [targets] [--local] [--sources-root DIR] [--no-initialize] [same options]
   lock-deps.py check  [--lock FILE] [--allow-absolute-shared-paths]
 
 sync:   1. add packages from BUILD/cpm-package-lock.cmake that are missing from package-sources.cmake
@@ -64,8 +65,46 @@ nolock: append "# nolock" to a package's GIT_TAG line in package-sources.cmake t
         always fails on ~.  ~ works for local sources only because
         this script expands it in the local locks. CPS could handle ~, but for now it doesn't.
 
+override: creates and edits entries in the overrides file (source-overrides.cmake, or
+        --overrides-file) so you don't have to hand-write them.  It then re-pins the local lock
+        for the packages it touched (the shared lock is left alone unless --share).  It runs the
+        same sync step first, so it needs a build dir like sync/update does.  Exactly one mode:
+
+        --branches REF  NAME... | --all | --all-overrides
+            Set the GIT_TAG of each target to REF (a branch, a tag, :EDITABLE, or
+            :EDITABLE:INIT_BRANCH=x).  A target that already has an override entry has only that
+            entry modified in place (comments survive).  One that doesn't gets a new entry
+            copied from package-sources.cmake (else the lock).  --all-overrides only modifies;
+            --all prints how many entries it creates and how many it modifies.
+        --url NAME URL[#REF]   (repeatable, one package each; no --all)
+            Point NAME's override at URL, optionally at REF ('#' separates them, as in pip,
+            since branches contain '/' and '@' appears in scp-style URLs).
+            URL#:EDITABLE is the explicit "clone from here" form: a remote URL is only the
+            clone origin, and the entry's GIT_REPOSITORY becomes the location chosen below.
+            A URL that is already a filesystem path is the location itself, and is cloned
+            from the sources URL if empty.
+        --remove  NAME... | --all-overrides
+            Delete override entries (their directories are never touched).
+
+        Where a local clone lives (needed for :EDITABLE, --local, or --sources-root):
+          1. the filesystem path in the package's override entry, else in its sources entry
+             (an existing local path is never silently relocated);
+          2. else <--sources-root>/NAME;
+          3. else csp_dev/NAME beside the lock file (and /csp_dev/ is added to .gitignore there).
+        Paths under the lock's directory are written relative to it.  The clone origin is
+        always the package-sources.cmake URL, never an existing override's URL, so the result
+        doesn't depend on who ran it before; name a different origin with --url NAME URL#REF.
+        --local   keep a branch override in a local clone (with --branches).
+        --sources-root DIR   parent directory for clones (with --branches or --url).
+        Every local-path override touched goes through the initialize step: an empty or
+        missing directory is cloned (on REF, INIT_BRANCH, or the sources branch), a populated
+        one is never touched.  If REF doesn't exist in the clone or remote, that package is
+        skipped with a message and its override is left as it was.
+        --no-initialize (also valid on sync/update): never clone; create the directory if
+        missing and warn if it is empty, not a valid git repo, or lacks the branch.
+
 --overrides:  --overrides-file default: source-overrides.cmake, (beside the lock; keep it out of git).
-        Create it by copying from package-lock.cmake, which uses the same format, and editing by hand.
+        Create it with `override`, or by copying from package-lock.cmake, which uses the same format.
         Packages are matched by NAME only. For a package it names,
         refs are resolved at the override's GIT_REPOSITORY or path (usually local) and at the
         override's GIT_TAG if it has one, so you can lock a local, unpushed branch.
@@ -129,17 +168,19 @@ import tempfile
 from urllib.parse import unquote, urlparse
 
 DEFAULT_BUILD_DIR = ".csp_build"
+DEFAULT_DEV_DIR = "csp_dev"
 
 DECLARE_BLOCK_RE = re.compile(r"^CPMDeclarePackage\(\s*([^\s)]+)(.*?)^\)", re.S | re.M)
 STRIP_BLOCK_RE = re.compile(r"(?:^#[^\n]*\n)?^CPMDeclarePackage\(\s*([^\s)]+)(.*?)^\)[ \t]*\n?", re.S | re.M)
 GIT_TAG_RE = re.compile(r"(\bGIT_TAG\s+)(\S+)([ \t]*#[^\n]*)?")
 GIT_REPO_RE = re.compile(r"(\bGIT_REPOSITORY\s+)(\S+)")
-COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 LOCK_HEADER = ("# CPM Package Lock\n# Generated by lock-deps.py from package-sources.cmake. Commit this file.\n"
                "# DO NOT EDIT BY HAND.  Branches, pins and '# nolock' go in package-sources.cmake\n\n")
 SOURCES_HEADER = ("# CPM Package Sources: loose refs (branches, tags). Edit here, then run lock-deps.py.\n"
                   "# Append '# nolock' to a GIT_TAG to leave that package unpinned.\n\n")
+OVERRIDES_HEADER = ("# Local source overrides: same format as package-lock.cmake. Do not commit.\n"
+                    "# Entries are created and edited by 'lock-deps.py override'; hand edits are fine.\n\n")
 
 # Files whose changes can't affect a consumer: a fetched dependency's own lock/sources
 # files are never read (only the top-level project's CPM_LOCK_FILE is).
@@ -181,6 +222,10 @@ SHORT_SHA_RE = re.compile(r"^[0-9a-f]{6,39}$", re.IGNORECASE)
 
 
 NOLOCK_RE = re.compile(r"#[^\n]*\bnolock\b", re.IGNORECASE)
+
+
+def looks_like_sha(ref):
+    return bool(ref) and bool(COMMIT_SHA_RE.match(ref) or SHORT_SHA_RE.match(ref))
 
 
 def is_nolock(block):
@@ -320,30 +365,101 @@ def resolve_ref(repo_url, git_ref):
     sys.exit(f"cannot resolve '{git_ref}' in {repo_url}")
 
 
-def init_editable_clone(package_name, override_block, source_block):
-    """Clone the sources URL into an :EDITABLE override's directory, only if it is missing or empty."""
+# ---------------------------------------------------------------------------------------
+# Local-clone helpers shared by `override` and the initialize step
+# ---------------------------------------------------------------------------------------
+
+def is_git_toplevel(path):
+    """True if `path` is itself a git working tree (not merely a folder inside someone else's)."""
+    result = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"],
+                            capture_output=True, text=True, env=git_env())
+    return result.returncode == 0 and os.path.realpath(result.stdout.strip()) == os.path.realpath(path)
+
+
+def ref_in_clone(path, ref):
+    """True if branch or tag `ref` exists in the clone (local branch, origin's branch, or tag)."""
+    for full in (f"refs/heads/{ref}", f"refs/remotes/origin/{ref}", f"refs/tags/{ref}"):
+        found = subprocess.run(["git", "-C", path, "rev-parse", "--verify", "--quiet", f"{full}^{{commit}}"],
+                               capture_output=True, env=git_env())
+        if found.returncode == 0:
+            return True
+    return False
+
+
+def remote_has_ref(package_name, url, ref):
+    """True/False if branch or tag `ref` is on `url`; None if that can't be determined."""
+    result = subprocess.run(["git", "ls-remote", url, f"refs/heads/{ref}", f"refs/tags/{ref}"],
+                            capture_output=True, text=True, env=git_env())
+    if result.returncode != 0:
+        print(f"  {package_name}: can't reach {url} to check '{ref}': {result.stderr.strip()}")
+        return None
+    return bool(result.stdout.strip())
+
+
+def is_populated_dir(path):
+    return bool(path) and os.path.isdir(path) and bool(os.listdir(path))
+
+
+def init_local_override(package_name, override_block, source_block, clone_url=None,
+                        initialize=True, check_branch=False):
+    """The initialize step for an override whose GIT_REPOSITORY is a local directory.
+
+    Missing or empty directory: clone `clone_url` (default: the sources URL) into it, on the
+    :EDITABLE INIT_BRANCH, else the override's own GIT_TAG, else (for :EDITABLE) the sources
+    ref when that is a branch, else the remote's default branch.  A directory with anything in
+    it is never touched, only checked (valid git repo; the branch, when check_branch).
+    initialize=False (--no-initialize): never clone; create the directory and warn.
+    """
     repo = extract_field(override_block, "GIT_REPOSITORY")
     target = local_dir(access_url_for(package_name, repo)) if repo else None
     if not target:
         print(f"  {package_name}: :EDITABLE override is not a local directory, not initializing")
         return
     if os.path.exists(target) and not os.path.isdir(target):
-        sys.exit(f"{package_name}: :EDITABLE target {target} exists and is not a directory")
-    if os.path.isdir(target) and os.listdir(target):
-        return  # the user's tree: never touched
+        sys.exit(f"{package_name}: override target {target} exists and is not a directory")
 
-    url = extract_field(source_block, "GIT_REPOSITORY") if source_block else None
-    if not url or is_editable(source_block):
+    tag = extract_field(override_block, "GIT_TAG")
+    editable = is_editable_tag(tag)
+    wanted = None  # the ref the user asked this directory to be on, if any
+    if editable:
+        params = editable_params(tag)
+        for key in params:
+            if key != "INIT_BRANCH":
+                print(f"  {package_name}: unknown :EDITABLE parameter '{key}' ignored")
+        wanted = params.get("INIT_BRANCH")
+    else:
+        wanted = tag
+
+    existed = os.path.isdir(target)
+    if is_populated_dir(target):  # the user's tree: never touched, only checked
+        if not is_git_toplevel(target):
+            print(f"  {package_name}: WARNING override path {target} is not a valid git repo")
+        elif check_branch and wanted and not looks_like_sha(wanted) and not ref_in_clone(target, wanted):
+            print(f"  {package_name}: WARNING override path {target} does not contain branch {wanted}")
+        return
+
+    if not initialize:
+        os.makedirs(target, exist_ok=True)
+        print(f"  {package_name}: WARNING override path {target} {'exists' if existed else 'was created'} "
+              f"but is empty and --no-initialize was passed")
+        return
+
+    if clone_url:
+        url = clone_url
+    elif source_block and not is_editable(source_block):
+        url = extract_field(source_block, "GIT_REPOSITORY")
+    else:
+        url = None
+    if not url:
         print(f"  {package_name}: {target} is empty but package-sources.cmake has no URL to clone from")
         return
 
-    params = editable_params(extract_field(override_block, "GIT_TAG"))
-    for key in params:
-        if key != "INIT_BRANCH":
-            print(f"  {package_name}: unknown :EDITABLE parameter '{key}' ignored")
-    branch = params.get("INIT_BRANCH")
-    if not branch:  # seed from the sources ref, only if it is a branch (tags/SHAs would detach HEAD)
-        ref = extract_field(source_block, "GIT_TAG")
+    branch, detach = wanted, None
+    if wanted and looks_like_sha(wanted):
+        branch, detach = None, wanted
+    elif not wanted and editable:
+        # seed from the sources ref, only if it is a branch (tags/SHAs would detach HEAD)
+        ref = extract_field(source_block, "GIT_TAG") if source_block else None
         if ref and resolve_ref(url, ref)[1] == "branch":
             branch = ref
         else:
@@ -351,9 +467,12 @@ def init_editable_clone(package_name, override_block, source_block):
 
     os.makedirs(os.path.dirname(target), exist_ok=True)
     cmd = ["git", "clone", *(["-b", branch] if branch else []), url, target]
-    print(f"  {package_name}: initializing {target} ({branch or 'default branch'}) from {url}")
+    print(f"  {package_name}: initializing {target} ({branch or detach or 'default branch'}) from {url}")
     if subprocess.run(cmd, env=git_env()).returncode != 0:
         sys.exit(f"{package_name}: git clone failed")
+    if detach and subprocess.run(["git", "-C", target, "checkout", "--quiet", "--detach", detach],
+                                 env=git_env()).returncode != 0:
+        sys.exit(f"{package_name}: could not check out {detach} in {target}")
 
 
 def pin_is_reachable(package_name, repo_url, sha):
@@ -635,6 +754,225 @@ def write_overlay(overlay_path, lock_path, override_entries, source_entries, loc
     return write_if_changed(overlay_path, "".join(output_lines))
 
 
+# ---------------------------------------------------------------------------------------
+# `override`: create / edit / remove entries in the overrides file
+# ---------------------------------------------------------------------------------------
+
+def set_field(block, key, value, keep_comment=True):
+    """Set GIT_REPOSITORY or GIT_TAG in a declaration block, in place (adding the line if absent).
+    keep_comment: keep a trailing '# ...' on the GIT_TAG line (a copy of a sources entry drops it,
+    so a sources '# nolock' doesn't silently become an override '# nolock')."""
+    pattern = GIT_TAG_RE if key == "GIT_TAG" else GIT_REPO_RE
+    if pattern.search(block):
+        if key == "GIT_TAG":
+            return pattern.sub(
+                lambda m: m.group(1) + value + ((m.group(3) or "") if keep_comment else ""), block, count=1)
+        return pattern.sub(lambda m: m.group(1) + value, block, count=1)
+    index = block.rfind("\n)")
+    return block[:index + 1] + f"    {key} {value}\n" + block[index + 1:]
+
+
+def path_for_entry(path):
+    """Written relative to the lock's directory when under it (that is what the wrapper resolves
+    against); otherwise absolute."""
+    relative = os.path.relpath(path, PROJECT_DIR)
+    if relative == "." or relative.startswith(".."):
+        return path
+    return relative.replace(os.sep, "/")
+
+
+def ensure_gitignore(directory, entry):
+    path = os.path.join(directory, ".gitignore")
+    text = read_text(path)
+    if entry in text.splitlines():
+        return
+    if text and not text.endswith("\n"):
+        text += "\n"
+    write_if_changed(path, text + entry + "\n")
+
+
+def ref_check(package_name, ref, target, clone_url, remote_url, initialize):
+    """Is `ref` obtainable where the override will get it?  True = go ahead, False = skip the
+    package (message printed).  A populated clone is asked directly; an empty/missing target is
+    checked on the URL it will be cloned from (not at all with --no-initialize, which warns later);
+    a remote override is checked on its URL."""
+    if not ref or looks_like_sha(ref):
+        return True
+    if is_populated_dir(target):
+        if is_git_toplevel(target) and not ref_in_clone(target, ref):
+            print(f"  {package_name}: {target} does not contain branch {ref}; override left unchanged")
+            return False
+        return True
+    if target:
+        if not initialize:
+            return True
+        url = clone_url
+    else:
+        url = remote_url
+    if not url:
+        return True
+    found = remote_has_ref(package_name, url, ref)
+    if found is None:
+        print(f"  {package_name}: skipped, override left unchanged")
+        return False
+    if not found:
+        print(f"  {package_name}: branch '{ref}' not found at {url}; override left unchanged")
+        return False
+    return True
+
+
+def apply_override_edits(args, overrides_path, source_entries, lock_entries, initialize):
+    """Run the `override` command's edit on the overrides file.
+    -> {name: clone_url or None} for the packages whose entry was written (they get initialized
+    and re-locked locally)."""
+    text = read_text(overrides_path)
+    entries = parse_declarations(text)
+    edited = {}
+    counts = {"created": 0, "modified": 0, "unchanged": 0, "skipped": 0, "removed": 0}
+    state = {"text": text, "default_dir": False}
+
+    def source_for(name):
+        block = source_entries.get(name) or lock_entries.get(name)
+        if block is None:
+            print(f"  {name}: not in package-sources.cmake or the lock, skipped")
+        elif is_stub(block):
+            print(f"  {name}: its sources entry has no GIT_REPOSITORY (a stub), skipped")
+            block = None
+        if block is None:
+            counts["skipped"] += 1
+        return block
+
+    def locate(name, source):
+        """-> directory for a local clone: an existing local path, else --sources-root/NAME, else csp_dev/NAME."""
+        base_repo = extract_field(entries.get(name) or source, "GIT_REPOSITORY")
+        path = local_dir(access_url_for(name, base_repo)) if base_repo else None
+        if path:
+            return path
+        if args.sources_root:
+            return os.path.join(os.path.abspath(os.path.expanduser(args.sources_root)), name)
+        state["default_dir"] = True
+        return os.path.join(PROJECT_DIR, DEFAULT_DEV_DIR, name)
+
+    def commit(name, block, clone_url):
+        old = entries.get(name)
+        if old is None:
+            state["text"] = (state["text"] or OVERRIDES_HEADER).rstrip("\n") + f"\n\n# {name}\n{block}\n"
+            counts["created"] += 1
+        elif old == block:
+            counts["unchanged"] += 1
+        else:
+            state["text"] = state["text"].replace(old, block, 1)
+            counts["modified"] += 1
+        entries[name] = block
+        edited[name] = clone_url
+
+    def note_dropped_url(name, new_repo):
+        old_repo = extract_field(entries.get(name, ""), "GIT_REPOSITORY") if name in entries else None
+        if old_repo and old_repo != new_repo and local_dir(access_url_for(name, old_repo)) is None:
+            print(f"  {name}: replacing override URL {old_repo}; clones come from the sources URL "
+                  f"(use --url {name} URL#:EDITABLE to clone from elsewhere)")
+
+    if args.remove:
+        names = list(entries) if args.all_overrides else args.names
+        for name in names:
+            if name not in entries:
+                print(f"  {name}: no override entry, nothing to remove")
+                counts["skipped"] += 1
+                continue
+            state["text"] = STRIP_BLOCK_RE.sub(
+                lambda match, wanted=name: "" if match.group(1) == wanted else match.group(0), state["text"])
+            del entries[name]
+            counts["removed"] += 1
+            print(f"  {name}: override removed (any local directory is left alone)")
+        state["text"] = re.sub(r"\n{3,}", "\n\n", state["text"])
+
+    elif args.branches:
+        branch = args.branches
+        if args.all:
+            names = list(source_entries)
+        elif args.all_overrides:
+            names = list(entries)
+        else:
+            names = args.names
+        if args.all:
+            creating = sum(1 for name in names if name not in entries)
+            print(f"  --all: creating {creating} override entr{'y' if creating == 1 else 'ies'}, "
+                  f"modifying {len(names) - creating}")
+        editable = is_editable_tag(branch)
+        for name in names:
+            source = source_for(name)
+            if source is None:
+                continue
+            existing = entries.get(name)
+            needs_location = editable or args.local or bool(args.sources_root)
+            clone_url = None
+            if needs_location:
+                target = locate(name, source)
+                new_repo = path_for_entry(target)
+                note_dropped_url(name, new_repo)
+                remote_url = None
+            else:
+                base_repo = extract_field(existing or source, "GIT_REPOSITORY")
+                target = local_dir(access_url_for(name, base_repo)) if base_repo else None
+                new_repo = None
+                remote_url = access_url_for(name, base_repo) if base_repo and not target else None
+            check = editable_params(branch).get("INIT_BRANCH") if editable else branch
+            if not ref_check(name, check, target, extract_field(source, "GIT_REPOSITORY"), remote_url, initialize):
+                counts["skipped"] += 1
+                continue
+            block = existing or source
+            if new_repo:
+                block = set_field(block, "GIT_REPOSITORY", new_repo)
+            block = set_field(block, "GIT_TAG", branch, keep_comment=existing is not None)
+            print(f"  {name}: override {'created' if existing is None else 'updated'}: "
+                  f"{new_repo or extract_field(block, 'GIT_REPOSITORY')} @ {branch}")
+            commit(name, block, clone_url)
+
+    elif args.url:
+        for name, spec in args.url:
+            source = source_for(name)
+            if source is None:
+                continue
+            existing = entries.get(name)
+            url, _, tag = spec.partition("#")
+            tag = tag or None
+            url_dir = local_dir(access_url_for(name, url))
+            clone_url = None
+            remote_url = None
+            if tag and is_editable_tag(tag):
+                if url_dir:       # a path: it is the location, cloned from the sources URL if empty
+                    target, new_repo = url_dir, url
+                else:             # a remote URL: it is only the clone origin
+                    clone_url = url
+                    target = locate(name, source)
+                    new_repo = path_for_entry(target)
+                    note_dropped_url(name, new_repo)
+                check = editable_params(tag).get("INIT_BRANCH")
+            else:
+                target, new_repo, check = url_dir, url, tag
+                if not url_dir:
+                    remote_url = url
+            origin = clone_url or extract_field(source, "GIT_REPOSITORY")
+            if not ref_check(name, check, target, origin, remote_url, initialize):
+                counts["skipped"] += 1
+                continue
+            block = set_field(existing or source, "GIT_REPOSITORY", new_repo)
+            if tag or existing is None:
+                block = set_field(block, "GIT_TAG", tag or extract_field(block, "GIT_TAG"),
+                                  keep_comment=existing is not None)
+            print(f"  {name}: override {'created' if existing is None else 'updated'}: "
+                  f"{new_repo} @ {extract_field(block, 'GIT_TAG')}")
+            commit(name, block, clone_url)
+
+    if state["text"] != text:
+        os.makedirs(os.path.dirname(overrides_path) or ".", exist_ok=True)
+        write_if_changed(overrides_path, state["text"])
+    if state["default_dir"] and edited:
+        ensure_gitignore(PROJECT_DIR, f"/{DEFAULT_DEV_DIR}/")
+    print("  override: " + ", ".join(f"{count} {word}" for word, count in counts.items() if count))
+    return edited
+
+
 def check_lockfile(lock_path, sources_path, allow_absolute=False):
     lock_entries = parse_declarations(read_text(lock_path))
     source_entries = parse_declarations(read_text(sources_path))
@@ -735,9 +1073,9 @@ def check_lockfile(lock_path, sources_path, allow_absolute=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("cmd", choices=["sync", "update", "check"])
-    parser.add_argument("names", nargs="*", help="update: packages to re-resolve")
-    parser.add_argument("--build", help="CMake build dir (sync/update)")
+    parser.add_argument("cmd", choices=["sync", "update", "override", "check"])
+    parser.add_argument("names", nargs="*", help="update/override: packages to act on")
+    parser.add_argument("--build", help="CMake build dir (sync/update/override)")
     parser.add_argument("--configure", action="store_true", help="run cmake on the build dir first")
     parser.add_argument("--source", help="project source dir, used only when --configure has to create the "
                                          "build dir (default: the lock file's directory)")
@@ -752,13 +1090,27 @@ def main():
     parser.add_argument("--share", action="store_true",
                         help="allow lock writes driven by active overrides to update the shared lock file")
     parser.add_argument("--all", action="store_true",
-                        help="update: every package in sources (even one a failed configure never recorded)")
+                        help="update/override --branches: every package in sources (even one a failed configure never recorded)")
     parser.add_argument("--prune", action="store_true", help="drop entries no longer in the CMake project")
     parser.add_argument("--all-overrides", action="store_true",
-                        help="update: every package the overrides file names (implies --overrides)")
+                        help="update/override: every package the overrides file names (implies --overrides)")
     parser.add_argument("--allow-absolute-shared-paths", action="store_true",
                         help="check: accept an absolute :EDITABLE path in the shared lock (with a "
                              "loud warning) instead of failing, for site installations with a fixed layout")
+    parser.add_argument("--branches", metavar="REF",
+                        help="override: set each target's GIT_TAG to REF (branch, tag, :EDITABLE, "
+                             ":EDITABLE:INIT_BRANCH=x), creating missing override entries")
+    parser.add_argument("--url", nargs=2, action="append", default=[], metavar=("NAME", "URL[#REF]"),
+                        help="override: point NAME's override at URL, optionally at REF after '#'. "
+                             "Repeatable, one package each.  URL#:EDITABLE clones URL into the chosen location")
+    parser.add_argument("--remove", action="store_true",
+                        help="override: delete the override entries of the named packages (or --all-overrides)")
+    parser.add_argument("--local", action="store_true",
+                        help="override --branches: keep the branch override in a local clone")
+    parser.add_argument("--sources-root", metavar="DIR",
+                        help="override: parent directory for local clones (default: csp_dev beside the lock)")
+    parser.add_argument("--no-initialize", action="store_true",
+                        help="never clone into a missing or empty override directory: create it and warn")
     parser.add_argument(
         "--ignore-path",
         action="append",
@@ -781,9 +1133,28 @@ def main():
             os.path.abspath(args.sources or os.path.join(os.path.dirname(check_lock_path), "package-sources.cmake")),
             args.allow_absolute_shared_paths,
         )
+    if args.cmd != "override":
+        for flag, value in (("--branches", args.branches), ("--url", args.url), ("--remove", args.remove),
+                            ("--local", args.local), ("--sources-root", args.sources_root)):
+            if value:
+                sys.exit(f"{flag} is only valid with the 'override' command")
+    else:
+        if sum(bool(mode) for mode in (args.branches, args.url, args.remove)) != 1:
+            sys.exit("override needs exactly one of --branches, --url, --remove")
+        if args.local and not args.branches:
+            sys.exit("--local requires --branches")
+        if args.sources_root and args.remove:
+            sys.exit("--sources-root doesn't apply to --remove")
+        if args.url and (args.names or args.all or args.all_overrides):
+            sys.exit("--url names its own package; it takes no package names, --all or --all-overrides")
+        if args.remove and args.all:
+            sys.exit("--remove can't take --all; use --all-overrides or package names")
+        if (args.branches or args.remove) and not (args.names or args.all or args.all_overrides):
+            sys.exit("override needs package names, --all (--branches only) or --all-overrides")
     if args.overrides_file:
         args.overrides = True
-    if args.overrides_file is not None and not os.path.isfile(os.path.expanduser(args.overrides_file)):
+    if args.cmd != "override" and args.overrides_file is not None \
+            and not os.path.isfile(os.path.expanduser(args.overrides_file)):
         sys.exit(f"'{args.overrides_file}' is not a file")
     using_default_build = not args.build
     build_dir = args.build or DEFAULT_BUILD_DIR
@@ -791,7 +1162,9 @@ def main():
         sys.exit("--build is required")
     if args.cmd == "sync" and (args.names or args.all or args.all_overrides):
         sys.exit("sync takes no package names; use 'update' to re-resolve")
-    if args.all_overrides and (args.all or args.names):
+    if args.all_overrides and args.cmd != "override" and (args.all or args.names):
+        sys.exit("--all-overrides can't be combined with --all or package names")
+    if args.all_overrides and args.cmd == "override" and (args.all or args.names):
         sys.exit("--all-overrides can't be combined with --all or package names")
     if args.cmd == "update" and not (args.all or args.names or args.all_overrides):
         sys.exit("update needs --all, --all-overrides or package names")
@@ -804,7 +1177,7 @@ def main():
     sources_path = os.path.abspath(
         args.sources or os.path.join(os.path.dirname(lock_path), "package-sources.cmake")
     )
-    apply_overrides = args.overrides or args.all_overrides
+    apply_overrides = args.overrides or args.all_overrides or args.cmd == "override"
     if args.overrides_file:
         overrides_path = os.path.abspath(os.path.expanduser(args.overrides_file))
     else:
@@ -887,11 +1260,26 @@ def main():
             print(f"  {package_name}: added to sources ({extract_field(block, 'GIT_TAG')})")
         source_entries[package_name] = block
 
-    # initialize :EDITABLE override directories that are missing or empty (only with --overrides:
-    # override_entries is empty otherwise).  After the merge above, so source_entries is complete.
+    # `override`: edit the overrides file now that source_entries is complete.  Packages it wrote
+    # are initialized below and re-locked locally (the shared lock only with --share).
+    edited = {}
+    if args.cmd == "override":
+        edited = apply_override_edits(args, overrides_path, source_entries, lock_entries,
+                                      initialize=not args.no_initialize)
+        override_entries = parse_declarations(read_text(overrides_path))
+    clone_urls = {name: url for name, url in edited.items() if url}
+
+    # initialize local-path overrides: every :EDITABLE one, plus whatever `override` just wrote
+    # (a populated directory is never touched, only checked).  After the merge above, so
+    # source_entries is complete.
     for name, block in override_entries.items():
-        if is_editable(block) and extract_field(block, "GIT_REPOSITORY"):
-            init_editable_clone(name, block, source_entries.get(name))
+        repo = extract_field(block, "GIT_REPOSITORY")
+        if not repo:
+            continue
+        if is_editable(block) or (name in edited and local_dir(access_url_for(name, repo))):
+            init_local_override(name, block, source_entries.get(name) or lock_entries.get(name),
+                                clone_urls.get(name), initialize=not args.no_initialize,
+                                check_branch=name in edited)
 
     # prune packages that left the CMake project
     all_known_packages = list(dict.fromkeys([*source_entries, *lock_entries]))
@@ -908,7 +1296,11 @@ def main():
             print(f"  {package_name}: not in this configure, keeping (use --prune to drop)")
     sources_text = re.sub(r"\n{3,}", "\n\n", sources_text)
 
-    if args.all_overrides:
+    local_refresh = set()  # re-pin these in the local lock only
+    if args.cmd == "override":
+        local_refresh = set(edited)
+        packages_to_refresh = set(edited) if args.share else set()
+    elif args.all_overrides:
         packages_to_refresh = {name for name in override_entries if name in source_entries}
         for name in override_entries:
             if name not in source_entries:
@@ -917,7 +1309,7 @@ def main():
             print("  --all-overrides: no overridden packages to update")
     else:
         packages_to_refresh = set(source_entries) if args.all else set(args.names)
-    unknown_packages = packages_to_refresh - set(source_entries)
+    unknown_packages = (packages_to_refresh | local_refresh) - set(source_entries)
     if unknown_packages:
         sys.exit(f"unknown package '{next(iter(unknown_packages))}'")
 
@@ -967,7 +1359,8 @@ def main():
                 and not is_nolock(override_block) and not is_editable(override_block)
                 and override_differs(package_name, source_entries[package_name], override_block)):
             previous_local = previous_local_entries.get(package_name)
-            if previous_local is None or not is_sha_pin(previous_local) or package_name in packages_to_refresh:
+            if (previous_local is None or not is_sha_pin(previous_local)
+                    or package_name in packages_to_refresh or package_name in local_refresh):
                 local_block = lock_block(
                     package_name,
                     source_entries[package_name],
