@@ -1150,67 +1150,99 @@ def check_lockfile(lock_path, sources_path, allow_absolute=False):
             print(f"  {package_name}: {pinned_sha[:12]} ok")
     sys.exit(1 if failures else 0)
 
+class CspHelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Keep the docstring's layout, and give the option column room so help text lines up."""
+    def __init__(self, prog):
+        super().__init__(prog, max_help_position=34, width=110)
 
-def csp():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("cmd", choices=["sync", "update", "override", "check"])
-    parser.add_argument("names", nargs="*", help="update/override: packages to act on")
-    parser.add_argument("--build", help="CMake build dir (sync/update/override)")
-    parser.add_argument("--configure", action="store_true", help="run cmake on the build dir first")
-    parser.add_argument("--source", help="project source dir, used only when --configure has to create the "
-                                         "build dir (default: the lock file's directory)")
-    parser.add_argument("--lock", default="package-lock.cmake")
-    parser.add_argument("--sources", help="default: package-sources.cmake beside the lock")
-    parser.add_argument("--overrides", action="store_true",default=False,
-                        help="apply local overrides from source-overrides.cmake file beside the lock"
-                             "Without it overrides are ignored and "
-                             "package-lock.local.cmake is deleted")
-    parser.add_argument("--overrides-file",  default=None, metavar="FILE",
-                        help="Applies local overrides from <FILE>, beside the lock file. Default: source-overrides.cmake")
-    parser.add_argument("--share", action="store_true",
-                        help="allow lock writes driven by active overrides to update the shared lock file")
-    parser.add_argument("--all", action="store_true",
-                        help="update/override --branches: every package in sources (even one a failed configure never recorded)")
-    parser.add_argument("--prune", action="store_true", help="drop entries no longer in the CMake project")
-    parser.add_argument("--all-overrides", action="store_true",
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="csp",
+        description=__doc__,
+        formatter_class=CspHelpFormatter,
+        add_help=False,   # re-added below so -h/--help sits in its own group
+    )
+
+    cmds = parser.add_argument_group("command")
+    cmds.add_argument("cmd", choices=["sync", "update", "override", "check"], metavar="COMMAND",
+                      help="sync | update | override | check")
+    cmds.add_argument("names", nargs="*", metavar="NAME",
+                      help="update/override: packages to act on")
+
+    files = parser.add_argument_group("files")
+    files.add_argument("--lock", default="package-lock.cmake", metavar="FILE",
+                       help="shared lock file; may include a path (default: %(default)s)")
+    files.add_argument("--sources", metavar="FILE",
+                       help="default: package-sources.cmake beside the lock")
+    files.add_argument("--overrides-file", default=None, metavar="FILE",
+                       help="apply local overrides from FILE, beside the lock "
+                            "(default: source-overrides.cmake); implies --overrides")
+
+    build = parser.add_argument_group("build directory")
+    build.add_argument("--build", metavar="DIR", help="CMake build dir (sync/update/override)")
+    build.add_argument("--configure", action="store_true", help="run cmake on the build dir first")
+    build.add_argument("--project-dir", metavar="DIR",
+                       help="source dir, used only when --configure has to create the build dir "
+                            "(default: the lock file's directory)")
+
+    select = parser.add_argument_group("what to lock (sync / update)")
+    select.add_argument("--all", action="store_true",
+                        help="update/override --branches: every package in sources, "
+                             "even one a failed configure never recorded")
+    select.add_argument("--all-overrides", action="store_true",
                         help="update/override: every package the overrides file names (implies --overrides)")
-    parser.add_argument("--allow-absolute-shared-paths", action="store_true",
-                        help="check: accept an absolute :EDITABLE path in the shared lock (with a "
-                             "loud warning) instead of failing, for site installations with a fixed layout")
-    parser.add_argument("--branches", metavar="REF",
-                        help="override: set each target's GIT_TAG to REF (branch, tag, :EDITABLE, "
-                             ":EDITABLE:INIT_BRANCH=x), creating missing override entries")
-    parser.add_argument("--url", nargs=2, action="append", default=[], metavar=("NAME", "URL[#REF]"),
-                        help="override: point NAME's override at URL, optionally at REF after '#'. "
-                             "Repeatable, one package each.  URL#:EDITABLE clones URL into the chosen location")
-    parser.add_argument("--remove", action="store_true",
-                        help="override: delete the override entries of the named packages (or --all-overrides)")
-    parser.add_argument("--local", action="store_true",
-                        help="override --branches: keep the branch override in a local clone")
-    parser.add_argument("--sources-root", metavar="DIR",
-                        help="override: parent directory for local clones (default: csp_dev beside the lock)")
-    parser.add_argument("--create-branch", action="store_true",
-                        help="override --branches/--url#REF: create REF in the local clone when it is missing "
-                             "(never pushes) instead of skipping the package")
-    parser.add_argument("--no-lock", action="store_true",
-                        help="override --branches/--url: mark the entry '# nolock' (local lock follows the ref)")
-    parser.add_argument("--no-initialize", action="store_true",
-                        help="never clone into a missing or empty override directory: create it and warn")
-    parser.add_argument(
-        "--ignore-path",
-        action="append",
-        default=[],
-        metavar="PATTERN",
-        help="also treat changes touching only this repo-relative path/glob as lock-only "
-             f"(repeatable; defaults: {', '.join(DEFAULT_IGNORE_PATHS)})",
-    )
-    parser.add_argument(
-        "--no-skip-lock-commits",
-        action="store_true",
-        help="pin branch refs to the exact branch tip, even if the changes only touch lock files",
-    )
-    args = parser.parse_intermixed_args()
+    select.add_argument("--prune", action="store_true",
+                        help="drop entries no longer in the CMake project")
 
+    local = parser.add_argument_group("local overrides (sync / update)")
+    local.add_argument("--overrides", action="store_true", default=False,
+                       help="apply source-overrides.cmake beside the lock; without it overrides are "
+                            "ignored and package-lock.local.cmake is deleted")
+    local.add_argument("--share", action="store_true",
+                       help="also write override-resolved pins to the shared lock")
+
+    editing = parser.add_argument_group("editing the overrides file (override command; exactly one mode)")
+    editing.add_argument("--branches", metavar="REF",
+                         help="set each target's GIT_TAG to REF (branch, tag, :EDITABLE, "
+                              ":EDITABLE:INIT_BRANCH=x), creating missing entries")
+    editing.add_argument("--url", nargs=2, action="append", default=[], metavar=("NAME", "URL[#REF]"),
+                         help="point NAME's override at URL, optionally at REF after '#'; repeatable, "
+                              "one package each. URL#:EDITABLE clones URL into the chosen location")
+    editing.add_argument("--remove", action="store_true",
+                         help="delete the override entries of the named packages (or --all-overrides)")
+
+    modifiers = parser.add_argument_group("override modifiers (with --branches / --url)")
+    modifiers.add_argument("--local", action="store_true",
+                           help="--branches only: keep the branch override in a local clone")
+    modifiers.add_argument("--sources-root", metavar="DIR",
+                           help="parent directory for local clones (default: csp_dev beside the lock)")
+    modifiers.add_argument("--create-branch", action="store_true",
+                           help="create REF in the local clone when it is missing (never pushes) "
+                                "instead of skipping the package")
+    modifiers.add_argument("--no-lock", action="store_true",
+                           help="mark the entry '# nolock' (local lock follows the ref)")
+    modifiers.add_argument("--no-initialize", action="store_true",
+                           help="never clone into a missing or empty override directory: "
+                                "create it and warn (also valid on sync/update)")
+
+    skipping = parser.add_argument_group("lock-only change skipping (update)")
+    skipping.add_argument("--ignore-path", action="append", default=[], metavar="PATTERN",
+                          help="also treat changes touching only this repo-relative path/glob as "
+                               f"lock-only (repeatable; defaults: {', '.join(DEFAULT_IGNORE_PATHS)})")
+    skipping.add_argument("--no-skip-lock-commits", action="store_true",
+                          help="pin branch refs to the exact branch tip, even if only lock files changed")
+
+    check = parser.add_argument_group("check")
+    check.add_argument("--allow-absolute-shared-paths", action="store_true",
+                       help="accept an absolute :EDITABLE path in the shared lock (with a loud "
+                            "warning) instead of failing; for site installations with a fixed layout")
+
+    misc = parser.add_argument_group("misc")
+    misc.add_argument("-h", "--help", action="help", help="show this help and exit")
+    return parser
+def csp():
+    args = build_parser().parse_intermixed_args()
     if args.cmd == "check":
         check_lock_path = os.path.abspath(args.lock)
         check_lockfile(
@@ -1291,7 +1323,7 @@ def csp():
         if os.path.exists(os.path.join(build_dir, "CMakeCache.txt")):
             cmake_cmd = ["cmake", "-DCPM_INCLUDE_ALL_IN_PACKAGE_LOCK=ON", build_dir]
         else:
-            source_dir = os.path.abspath(args.source or os.path.dirname(lock_path))
+            source_dir = os.path.abspath(args.project_dir or os.path.dirname(lock_path))
             print(
                 f"  No build in directory {build_dir}.  Creating a new one from {source_dir}, but its deps\n"
                 f"  could differ from your production build.  Provide your build dir as --build BUILD_DIR\n"
