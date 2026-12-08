@@ -395,12 +395,6 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
         file(TO_CMAKE_PATH "$ENV{CPM_${NAME}_SOURCE}" CPM_${NAME}_SOURCE)
     endif()
 
-    # CPM's own handling is bypassed for ${NAME}_FETCH, so read the environment form of
-    # the override here, as CPM would
-    if(NOT DEFINED CPM_${NAME}_SOURCE AND DEFINED ENV{CPM_${NAME}_SOURCE})
-        file(TO_CMAKE_PATH "$ENV{CPM_${NAME}_SOURCE}" CPM_${NAME}_SOURCE)
-    endif()
-
     # NEW: a lock entry with GIT_TAG :EDITABLE means "don't fetch, link to this directory".
     # (Unlike .developing, which marks a managed clone as hands-off, this is no clone at all.)
     # An explicit CPM_<NAME>_SOURCE (variable or environment) still wins.
