@@ -12,7 +12,7 @@ CSP provides the wrapper for submodule drop-in replacement, in-place build, sour
 
 Uses download-only by default (options may come), so its compatible with your existing submodule build structures. P stands for project.  It's a break from CPM naming and some "package" naming history is kept (lockfile and CPM options). 
 
-**S stands for Super, not sub**: because the super-power is having ability to swap all transitive deps out from the Super-Project's manifest file, and because unlike sub-modules and subtrees, a project we add to our own, is not frozen to the sub-dependencies it was committed, with because the Super-Project keeps control!
+**S stands for Super, not sub**: because the super-power is having ability to swap all transitive deps out from a Super-Project's manifest file, and because unlike submodules and subtrees, a project we add to our own is not frozen to the sub-dependencies it was committed, with because the Super-Project keeps control!  Linguistic note: a subproject is a subproject, a super project is a super project, and all CSP projects are Super Projects (capitalized)
 
 
 ## Installation:
@@ -24,7 +24,7 @@ From your project's root just do this to copy in the files:
 wget -qO- https://raw.githubusercontent.com/DSLeonard-coding/CSP/master/install.sh | sh && . "$HOME/.local/bin/env"
 ```
 
-## Usage
+## CMake Configuration and use:
 
 in your CMakeLists.txt just do this to load it:
 ```
@@ -36,7 +36,7 @@ Then just load a dependency project, Ex, other userful .cmake files included in 
 ```
 csp_get_project( DSLeonard-cmake_SRC https://github.com/DSLeonard-coding/DSLeonard-cmake master)
 ```
-and you get the directory in <NAME>_SOURCE_DIR to use as needed. For example:
+and you get the directory in \<NAME>_SOURCE_DIR to use as needed. For example:
 ```
 if(TARGET "DSLeonard-cmake")
   add_subdirectory(${DSLeonard-cmake_SRC_SOURCE_DIR}) 
@@ -78,35 +78,37 @@ include("${DSL_CMAKE_PATH}/cern/Geant4_Target.cmake")
 - Non-CPM deps from any git repo also work fine.  You will just get the files in deps/my_deps, and the path to them.
 - See full CPM documentation.
 
+To lock deps to the tips of their branches:
+```
+csp update --all
+```
 
-
-
+To get editable (but still source-tree-linked) clones of all sub repos, manageable from CLion:
+```
+csp develop --all
+```
+see [CLI ...(etc)](#csp-cli-branch-tracking-lock-updating-developing-local-overrides-etc) below for more on locking and overrides. 
 
 
 
 <!-- START doctoc generated TOC please keep comment here to allow auto update -->
-
-**Table of Contents**  *generated with [DocToc](https://github.com/ktechhub/doctoc)*
-
+<!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
 <!---toc start-->
 
-* [Installation:](#installation)
-* [Usage](#usage)
-* [Motivation and Overview](#motivation-and-overview)
-* [Core CPM features inherited:](#core-cpm-features-inherited)
-* [CSP features](#csp-features)
-* [Explicit path parameter and migrating from submodules.](#explicit-path-parameter-and-migrating-from-submodules)
-* [Explicit source directories](#explicit-source-directories)
-* [Optional Variables and passthrough arguments to CPM/FetchContent/ExternalProject_Add() and add_subdirectory()](#optional-variables-and-passthrough-arguments-to-cpmfetchcontentexternalproject_add-and-add_subdirectory)
-* [In-tree Developing overrides](#in-tree-developing-overrides)
-* [Branch, tracking, lock-updating, and local overrides.](#branch-tracking-lock-updating-and-local-overrides)
-  * [Quick Use](#quick-use)
-  * [package-sources.cmake: Repos, branch-following, pinning and more.](#package-sourcescmake-repos-branch-following-pinning-and-more)
-  * [Overrides](#overrides-)
-  * [nolock and circular deps](#nolock-and-circular-deps)
-* [Different calls, same repo:](#different-calls-same-repo)
-
-<!---toc end-->
+- [Motivation and Overview](#motivation-and-overview)
+- [Core CPM features inherited:](#core-cpm-features-inherited)
+- [CSP features](#csp-features)
+- [Explicit path parameter and migrating from submodules.](#explicit-path-parameter-and-migrating-from-submodules)
+- [Explicit source directories](#explicit-source-directories)
+- [Optional Variables and passthrough arguments to CPM/FetchContent/ExternalProject_Add() and add_subdirectory()](#optional-variables-and-passthrough-arguments-to-cpmfetchcontentexternalproject_add-and-add_subdirectory)
+- [In-tree Developing overrides](#in-tree-developing-overrides)
+- [Branch, tracking, lock-updating, and local overrides.](#branch-tracking-lock-updating-and-local-overrides)
+  - [Quick Use](#quick-use)
+  - [package-sources.cmake: Repos, branch-following, pinning and more.](#package-sourcescmake-repos-branch-following-pinning-and-more)
+  - [Overrides](#overrides)
+  - [#nolock and circular deps](#nolock-and-circular-deps)
+  - [Editable and Non-git Sources](#editable-and-non-git-sources)
+- [Different calls, same repo:](#different-calls-same-repo)
 
 <!-- END doctoc generated TOC please keep comment here to allow auto update -->
 <!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
@@ -127,14 +129,13 @@ For what it's worth, CPM is relatively new, around 2019, based on cmake FetchCon
 - One line configuration per repo. 
 - Supports in-tree build/devel workflow.
 - Optional explicit destination paths allow drop-in replacement for git submodules without changing any directory structure.  **Ie all your symlinks or script references to the source still work!!** (only exceptions are rare commands that can't follow symlinks).
+- **Super Power: `csp develop \<project specifiers>` auto clones editable overrides on first use.**
 - Sources are only downloaded once, to top-level deps/\<NAME> by default (or ${CSP_REPOS_DIR} if defined), duplicates are symlinked.
 - Along with accompanying scripts, provides follow-branches, relock-commits-to-sha, workflow for transitive/duplicate deps. (IE commits lock dependencies to specific git sha's, but between commits you can auto-update those shas along the branch: inspired by uv lockfiles but also by `git submodules update --remote --recursive`)
-- Add .developing file to any dependency directory to develop the dependency repo in-place and prevent automated updates. (be careful to test your development on committed lockfile commit sha's though) 
-- Set "GIT_REF" to :EDITABLE for local file (not git-fetch) sources.
+- Set "GIT_TAG" to :EDITABLE for local file (not git-fetch) sources. (CPM does also support editable overrides through -DCPM_\<NAME>_SOURCE=path.)
 - Auto-handles/creates .gitignore entries of dependency directories.
 - Supports Multi-build environments like Clion, with single download (arranges mutex to control concurrent access to CPMAddPackage to avoid git conflicts).
 - Allows mixed use of DOWNLOAD_ONLY CPM option for the same NAME.
-
 
 
 ## Explicit path parameter and migrating from submodules.
@@ -165,17 +166,13 @@ The code refuses to replace a populated directory, so if migrating from a submod
 ## Explicit source directories
 The explicit path mechanisms to csp_get_project tell where to link sources into the source trees, but you can also separately control where the real sources live.  Set all of these before calling csp_get_project().
 
-CPM has a default override mechanism to set source paths.  
-set `CPM_\<NAME>_SOURCE` to a path to use that as an override for the source location.  This is an alternative to adding .developing to the fetched location.
-For this though, you have to put the source there yourself, with a git clone for example. 
-
-CSP also provides the `${CSP_REPOS_DIR}` CACHE variable that defines a single directory where all your sources can be found.  This has the advantage that csp_get_project will auto-install into them or auto update them all if they do not exist or are not marked with .developing.  To avoid subproject overriding it, it can only be set with -DCSP_REPOS_DIR="somepath"  or an explicit cache set
+CSP also provides the `${CSP_REPOS_DIR}` CACHE variable that defines a single directory where all your sources can be found.  By default, this is deps/. 
 
 ```
 set(CSP_REPOS_DIR "/some/path" CACHE PATH "Where csp_get_project stores real clones")
 ```
 
-This can be one way to switch back and forth between external development sources and internal sources. But you still need to add .developing to every source path.
+This is not the same as `CPM_\<NAME>_SOURCE` which defines an override directory.  That still works, but csp manages overrides through the `csp CLI app and manifest files`.
 
 
 
@@ -189,26 +186,19 @@ Default is `deps/`,   Also    `\$\{CSP\_REPOS_DIR}` defines where the real sourc
 Extra parameters to csp_get_project pass through to CPM, which passes through extra parameters to `FetchContent_populate()` which further passes to `ExternalProject_Add()`.  It's turtles all the way down.  
 
 
-## In-tree Developing overrides
-
-There are at least two ways to override a subproject source. To develop within the tree, you can add an empty .developing file to any source directory.  
-
-This will override updates to that source, allowing development in place.   In this workflow you will need to commit and backup untracked files before removing the .developing, and  this means you have to be careful that you test the same versions that you lock in your commits.  But this provides a low-friction way to get all the dep repos and make quick commits/pushes if/when needed.  Also, so long as you auto-update your lock shas and pull the latest commit from the branch that your locks are tracking, you end up testing the same shas you're committing anyway. But for the long run it might be better to have external repos for development override. 
-
-That comes to the other ways to override.  You can directly set CPM_<Name>_SOURCE_DIR in your cmake, but it's not recommended because this bypasses the robust lock and override system that ships with CSP. Instead, see the next section and especically the [Editable Non-git sources section](#editable-and-non-git-sources)
 
 
-## Branch, tracking, lock-updating, and local overrides.
+## csp project-manage CLI: Branch tracking, lock-updating, developing, local overrides, etc...
 
-CSP comes with a very flexible value-added lock file handling system for updating locks along branches and/or applying local overrides.  Most of this is provided by lock-deps.py although support for the overrides is needed in the wrapper, for two reasons: 1)  CPM can only read one lock file, and needs to be told which one when overrides are active. 2) Switching overrides on and off can switch repo sources, and FetchContent and CPM  don't modify the origin in the already cached repo, so the wrapper has to. The alternative for 1) is we'd have to temporarily modify the shared lock file with local overrides, which would result in unintentional lock commits.
+CSP comes with a very flexible value-added project manager utility for  for updating locks along branches and/or applying local overrides.  Most of this is provided by the csp applet, although support for the overrides is needed in the wrapper, for two reasons: 1)  CPM can only read one lock file, and needs to be told which one when overrides are active. 2) Switching overrides on and off can switch repo sources, and FetchContent and CPM  don't modify the origin in the already cached repo, so the wrapper has to. The alternative for 1) is we'd have to temporarily modify the shared lock file with local overrides, which would result in unintentional lock commits.
 
-The system uses four primary files, but only two should be user edited.   These are:
+The system uses four primary files, but only two should be user edited.  The term package is used only for CPM file-name compatibility. These are:
 
-User edited:  
-- **package-sources.cmake** :  Shared (commited) urls, branches, and pins used for shared lock updates.
-- **source-overrides.cmake** : Manifest to create local(unshared) overrides for the same for development. Urls can include file:///path/to/repo or file:\//relative/path/to/repo.  The file source-overrides.cmake itself can be shared are there are powerful use cases with [:EDITABLE](#editable-and-non-git-sources)
+User edited manifests:  
+- **package-sources.cmake** :  Shared (commited)  urls, branches, and pins used for shared lock updates.
+- **source-overrides.cmake** : Manifest to create local(unshared) overrides for the same for development. Urls can include file:///path/to/repo or relative/path/to/repo.  The file source-overrides.cmake itself can be shared are there are powerful use cases with [:EDITABLE](#editable-and-non-git-sources)
 
-Auto Generated:  
+Auto Generated lock files:  
 - **package-lock.cmake** :  The shared (on git) lock file. This is the law of what dependencies to use when someone checks out a commit. 
 - **package-lock.local.cmake** :  The lock file used when/if local overrides are active. Add it to .gitignore.
 
@@ -220,18 +210,18 @@ The shared lock file gets a checksum stamp and the CSP wrapper validates it.  If
 
 Normal usage is, do this: 
 ```
-lock-deps.py sync 
+csp sync 
 ```
 to add any new subproject to your package-sources.cmake, and make an initial pin in the lock.  
 For the first time run this is not different from:
 ```
-lock-deps.py update --all
+csp update --all
 ```
 The difference is that sync will not touch existing locks, and update always updates locks of branch-ref sources to the tip of the branch, with the exception that if the tip only differs (diffs) by lockfiles, it does not update.  Instead of `--all` you can specify a list of subproject names to update.
 
 After running either, you can edit your sources in package-sources.cmake to determine behavior of future lock updates.
 
-This uses a throw-away cmake build directory by default for convenience.  If you need your real cached build because options impact what dependencies get pulled in, then you can specify it with --build <build_dir>, and you can explicitly specify --configure to run a configure on it before resyncing.   The throw-away build does this by default the first time. 
+This uses a throw-away cmake build directory by default for convenience.  If you need your real cached build because options impact what dependencies get pulled in, then you can specify it with --build \<build_dir>, and you can explicitly specify --configure to run a configure on it before resyncing.   The throw-away build does this by default the first time. 
 
 ### package-sources.cmake: Repos, branch-following, pinning and more.
 
@@ -245,10 +235,27 @@ For GIT_TAG you can write a branch, tag or sha.   When you lock (with update) [n
 ### Overrides 
 You can develop with local overrides by creating a source-overrides.cmake.  You can make one just by copying and editing the package-sources.cmake.  If there is a subproject you don't want to override, it's better to remove them from the source-overrides.cmake, and they will follow your shared locks.
 
-
-Then lock it with:
+You can also create the file and update override locks with, for example:
+```console
+csp override --branches develop --all
 ```
-lock-deps.py update --all --overrides 
+Which will include all subprojects in the override and override them all to their develop branches.
+Alternatively specify desired project names, space separated.
+
+Or create url/branch overrides for individual projects:
+```console
+csp override --url \NAME> <URL>#branch
+```
+Where url can be git, https, file:/// or "some/relative/path"
+
+And you can remove one with:
+```console
+csp override --remove \<package-spec>
+```
+
+Then relock to the latest tips with:
+```console
+csp update --all --overrides 
 ```
 
 This will create the local lock file and CSP will automatically detect and use it, unless the shared lock file gets changed by something else, like a checkout.  Then it reverts back to the shared locks until you `update --overrides` again.  If new subprojects are added to the project, you can copy in overrides by hand 
@@ -257,50 +264,75 @@ Without --share, the two locks are independent. The shared lock is always update
 
 There are flexible tools for using and syncing your overrides. 
 
-You can override any or all of the following:
--branch or pinned reference
--repo location including `file:///path/to/git/repo`
--presently access method (https vs git although auto-fallback may appear in the future)
--nolock, see [the section on this](#nolock-and-circular-deps) below.  This allows unlocked branches.
--SOURCE_DIR:  This is where the source will go, not where it comes from.  It's not recommended to override this, and may not even be supported in the future by CSP. Let the code determine where things go.
+You can override any or all of the following: 
+- branch or pinned reference
+- repo location including `file:///path/to/git/repo`
+- presently access method (https vs git although auto-fallback may appear in the future)
+- nolock, see [the section on this](#nolock-and-circular-deps) below.  This allows unlocked branches.
 
-
+Note:
+- SOURCE_DIR: The location the source will go, may leak into lock files, but is not used by CSP projects.  
+CSP considers the tree attachment locations to be part of the build configuration, not package management.
+This could be used by pure CPMAddPackage projects though and may be useful for that.  But CSP may intercept that in the future, as this is not a well-defined area of behavior yet.
 
 Simply adding the --share option:
-```
-lock-deps.py update --all --share --overrides  
+```console
+csp update --all --share --overrides  
 ```
 will write the override-driven locks to both the local and shared lock files.  The idea here is that you are planning to merge the dependency's branch back into master and push it anyway, so once you merge and push, the locks will already be reachable and valid locks from the shared target branch.  So this workflow allows you to preemptively lock before pushing the dependencies.  The normal update without --overrides, will only lock from shas that are presently available on the remote repo.  A run without --overrides deletes package-lock.local.cmake, so persisted local pins are lost.
 
 A related workflow would be to switch your source-overrides to master, but still pointed at a local git for the dep, so you can lock real master commits after merging but before pushing. 
 
 There is also a convenience flag to specify all overridden subprojects for update:
-```
-lock-deps.py update --all-overrides   
+```console
+csp update --all-overrides   
 ```
 `--all-overrides` implies --overrides but says to update the overridden subprojects.  It works with or without `--share`.
 
 
 ### #nolock and circular deps
-Adding #nolock  after a branch reference will prevent it from being locked in the lock file.   This means whoever checks out your commit will not get a deterministic commit for that dependency.  They will get the latest commit at the time they check it out.  This is not usually desirable for reproducibility. But it can have uses.  For example if you have a library that downloads a demo that uses it.  The library does not actually depend on the demo, and using an un-locked reference avoids the chicken-and-egg problem of which subproject locks first.  You can't commit until after you've locked, and you can't publish a lock without committing.  So publish a branch lock of the demo in the library, commit and push, and the demo locks your commit.  This has to be done carefully though, because subprojects don't use their own locks for their own deps.  in fact in CSP, a subproject referencing the parent will get a direct link to the parent.  But if you run a fresh cmake inside the subproject, then it downloads with its own locks.
+Adding #nolock  after a branch reference (with a space in between) will prevent it from being locked in the lock file.   This means whoever checks out your commit will not get a deterministic commit for that dependency.  They will get the latest commit at the time they check it out.  This is not usually desirable for reproducibility. But it can have uses.  For example if you have a library that downloads a demo that uses it.  The library does not actually depend on the demo, and using an un-locked reference avoids the chicken-and-egg problem of which subproject locks first.  You can't commit until after you've locked, and you can't publish a lock without committing.  So publish a branch lock of the demo in the library, commit and push, and the demo locks your commit.  This has to be done carefully though, because subprojects don't use their own locks for their own deps.  in fact in CSP, a subproject referencing the parent will get a direct link to the parent.  But if you run a fresh cmake inside the subproject, then it downloads with its own locks.
 
 With `#nolock` after a branch in source-overrides, you can keep a dep completely free to pull from the latest branch at configure time, and CSP should (needs testing) force CPM's cache to update these.  This could be useful during development to reduce locking burden, but probably only if you are planning on squashing the branch later, because it will create non-reproducible commits generally.  Unless you're squash-merging, it's probably better not to do this.
 
-An example of a creative use is to simply add #nolock in your overrides while still pointing to the remote repos.  This will checkout all your sub-projects on the tip of their branch.  Then you can develop all your sub-repos inside the tree of your top repo while advancing commits manually. You can manually checkout a branch inside any of them anyway, but this could maybe save a step.  Adding the .developing tag file can help avoid errors but CPM usually won't overwrite changes. 
+An example of a creative use is to simply add #nolock in your overrides while still pointing to the remote repos.  This will checkout all your sub-projects on the tip of their branch.  Then you can develop all your sub-repos inside the tree of your top repo while advancing commits manually. You can manually checkout a branch inside any of them anyway, but this could maybe save a step.  
 
 ### Editable and Non-git Sources
 
-There are many ways to work with local sources with CSP, and even ongoing work to reduce friction for them.  You can use the .developing file for in-tree development, convenient because you clone everything at once, or overrides with local master/main or develop branches, with or without #nolock, and a potential future feature of following HEAD locally so you don't have to choose between master or develop.
+For in-tree development, use csp develop (below), or overrides with local branches, with or without # nolock."
 
-By using
-
+By having this:
 ```
 GIT_TAG :EDITABLE
 ```
 in either your  `source-overrides.cmake` or `package-sources.cmake` (usually less sensible than the first), you set the source to an editable local file source, symlinked into the default or selected location in the source tree.  The GIT_REPOSITORY field in that case provides the source directory either as a standard path string, absolute or relative (relative to ${CMAKE_SOURCE_DIR}), or as a file:///your/absolute/path  URI style entry.  Relative `file:`  syntax is not accepted because it's not interchangeable ble with a branch selection anyway.  Just use "my/relative/path" instead.  "~/your/path" also works, but only for overrides. 
 
-:EDITABLE propogates to the local lockfile but --share does not send it to the shared lock file.  You will get the resolved shared lock there still. Explicit :EDITABLE does work from package-sources.cmake (shared manifest), with relative paths.  It fails --check with absolute paths unless --allow-absolute-shared-paths is specified. 
+:EDITABLE propogates to the local lockfile but --share does not send it to the shared lock file.  You will get the resolved shared lock there still. Explicit :EDITABLE does work from package-sources.cmake (shared manifest), with relative paths.  It fails `csp check` with absolute paths unless --allow-absolute-shared-paths is specified. 
 
+You can also add a branch to use to initial clone the editable with `:EDITABLE:INIT_BRANCH=\<BRANCH>`
+Finally you can add editable entries using the cli, as shown above:
+
+### Easy editable mode with `csp develop`
+```console
+csp override --editable \<package-spec> --init-branch=\<BRANCH>
+```
+The --init-branch is optional if a branch can be found from the manifests.  
+
+override --editable can be aliased with just `develop` as in
+```console
+csp develop \<package-spec>
+```
+making
+```console
+csp develop --all
+```
+the God-mode developing option.  But God-like powers come with responsibility.  You get live contents in your build, and that may not be what you commit.  `csp check`  will warn of this before committing.
+```plantuml
+csp develop --remove NAME 
+```
+removes an editable from the manifest (not its clone).
+
+Clones go in csp_dev/\<NAME> where csp_dev is beside the lock file (project root).  
 
 
 ## Different calls, same repo:
@@ -308,3 +340,9 @@ in either your  `source-overrides.cmake` or `package-sources.cmake` (usually les
 CPM cannot mix DOWNLOAD_ONLY YES calls with normal (implicit add_subdirectory) calls to the same repo NAME.  CSP can. It wraps the calls through different subproject names internally but translates locking/directories and variables to the user.
 
 The first call (and locks or overrides) will determine the download URL and tag.  The first csp_add_project call will set the options.
+
+---
+This project was made and launched using the [dsleonard-pylauch](https://github.com/DSLeonard-coding/dsleonard-pylaunch.git) cookie cutter.  To launch your own just do:
+```bash
+uvx cookiecutter https://github.com/DSLeonard-coding/dsleonard-pylaunch.git
+```

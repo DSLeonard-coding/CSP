@@ -44,7 +44,7 @@ if(EXISTS "${_dgr_local_lock}" AND EXISTS "${CPM_LOCK_FILE}")
         message(STATUS "csp_get_project: using ${_dgr_local_lock} (local overrides)")
     else()
         message(WARNING "csp_get_project: ${_dgr_local_lock} is stale (the lock changed); "
-                "using the committed lock.  Run lock-deps.py sync --overrides to refresh it.")
+                "using the committed lock.  Run csp sync --overrides to refresh it.")
     endif()
 endif()
 CPMUsePackageLock("${_dgr_lock}")
@@ -208,8 +208,8 @@ function(make_symlink link target)
                 message(FATAL_ERROR
                         "csp_get_project: cannot symlink ${link} -> ${target}: "
                         "path exists and is not an empty directory or symlink, and it is "
-                        "not a disposable clone (it has .developing, local changes, or is "
-                        "not a plain git clone).  Move or remove it and reconfigure.")
+                        "not a disposable clone (it has local changes, or is not a plain "
+                        "git clone).  Move or remove it and reconfigure.")
             endif()
         endif()
     endif()
@@ -320,11 +320,11 @@ function(_dgr_normalize_editable_path NAME input result)
 endfunction()
 
 # TRUE if `dir` is a managed clone nobody has claimed: a plain git clone (.git is a
-# directory, so not a submodule or worktree), no .developing marker, no changes to tracked
-# files.  That is a cache: it can be deleted and recreated.
+# directory, so not a submodule or worktree) with no changes to tracked files.  That is a
+# cache: it can be deleted and recreated.
 function(_dgr_is_disposable_clone dir result)
     set(${result} FALSE PARENT_SCOPE)
-    if(EXISTS "${dir}/.developing" OR NOT IS_DIRECTORY "${dir}/.git")
+    if(NOT IS_DIRECTORY "${dir}/.git")
         return()
     endif()
     is_git_repo("${dir}" ok)
@@ -395,18 +395,11 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
         file(TO_CMAKE_PATH "$ENV{CPM_${NAME}_SOURCE}" CPM_${NAME}_SOURCE)
     endif()
 
-    # CPM's own handling is bypassed for ${NAME}_FETCH, so read the environment form of
-    # the override here, as CPM would
-    if(NOT DEFINED CPM_${NAME}_SOURCE AND DEFINED ENV{CPM_${NAME}_SOURCE})
-        file(TO_CMAKE_PATH "$ENV{CPM_${NAME}_SOURCE}" CPM_${NAME}_SOURCE)
-    endif()
-
-    # NEW: a lock entry with GIT_TAG :EDITABLE means "don't fetch, link to this directory".
-    # (Unlike .developing, which marks a managed clone as hands-off, this is no clone at all.)
+    # A lock entry with GIT_TAG :EDITABLE means "don't fetch, link to this directory".
     # An explicit CPM_<NAME>_SOURCE (variable or environment) still wins.
     if(NOT DEFINED CPM_${NAME}_SOURCE AND NOT "${CPM_DECLARATION_${NAME}}" STREQUAL "")
         cmake_parse_arguments(_dgr_pre "" "GIT_REPOSITORY;GIT_TAG" "" ${CPM_DECLARATION_${NAME}})
-        if("${_dgr_pre_GIT_TAG}" STREQUAL ":EDITABLE")
+        if("${_dgr_pre_GIT_TAG}" MATCHES "^:EDITABLE(:|$)")
             if("${_dgr_pre_GIT_REPOSITORY}" STREQUAL "")
                 message(FATAL_ERROR
                         "csp_get_project: ${NAME}: :EDITABLE needs a source path in GIT_REPOSITORY")
@@ -539,9 +532,9 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
     endif()
 
     if(first_registration)
-        if(overridden OR EXISTS "${home}/.developing")
-            # user-supplied or in-development source: CPM must not touch it, so no
-            # repo/tag is passed and nothing is cloned or updated
+        if(overridden)
+            # user-supplied source (CPM_<NAME>_SOURCE or :EDITABLE): CPM must not touch it,
+            # so no repo/tag is passed and nothing is cloned or updated
             CPMAddPackage(
                     NAME ${NAME}_FETCH
                     SOURCE_DIR "${home}"
@@ -610,10 +603,6 @@ function(_dsl_repo_impl NAME REPO TAG DOWNLOAD_ONLY_MODE)
         # already registered (by us earlier, or by a plain CPMAddPackage): reuse its record
         cpm_get_fetch_properties("${NAME}")
         set(${NAME}_ADDED NO)
-    endif()
-
-    if(EXISTS "${home}/.developing")
-        message(WARNING "The override is set by the existence of ${home}/.developing\n Delete it to allow auto update." )
     endif()
 
     if(NOT overridden)
